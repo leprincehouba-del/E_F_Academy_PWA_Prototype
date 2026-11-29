@@ -365,7 +365,7 @@
         <span class="teacher-reader-student-count">${pointCount(student.id)}</span>
         <span class="teacher-reader-student-name">${safe(student.name)}${blocked ? ' <small class="teacher-reader-student-arrears">متأخرات</small>' : ""}</span>
         <span class="teacher-reader-student-actions">
-          <button type="button" class="teacher-reader-student-remove" data-reader-point="remove" aria-label="خصم نقطة من الطالب ${safe(student.name)}">−</button>
+          <button type="button" class="teacher-reader-student-remove" data-reader-point="remove" title="خصم مستقل — للتراجع عن إضافة استخدم زر التراجع" aria-label="خصم نقطة من الطالب ${safe(student.name)}">−</button>
           <button type="button" class="teacher-reader-student-add" data-reader-point="add" data-reader-arrears="${blocked}" aria-label="إضافة نقطة للطالب ${safe(student.name)}" ${blocked ? `disabled title="${BOARD_ARREARS_MESSAGE}"` : ""}>＋</button>
         </span>
       </div>`;
@@ -447,10 +447,24 @@
     const sessionDate = el("teacherReaderDate")?.value;
     const reasonKey = selectedPointReason();
     if (!group || !sessionDate) { showToast("اختر المجموعة وتاريخ الحصة أولًا"); return; }
+    const studentName = studentsForGroup().find(item => String(item.id) === String(studentId))?.name;
+    if (!studentName) return;
+    // A queued subtraction may already have reached the server. Count it
+    // conservatively before a rapid sequence of taps can cross below zero.
+    const queuedDeductions = currentPointEvents().filter(event =>
+      String(event.studentId) === String(studentId) &&
+      String(event.reasonKey || "participation") === String(reasonKey) &&
+      event.status === "pending" && Number(event.points) < 0
+    ).length;
+    if (pointCount(studentId) - queuedDeductions <= 0 && !window.confirm(
+      `${studentName}: لا توجد نقطة موجبة مؤكدة تخص السبب الحالي لتغطية الخصم.\n\n` +
+      "علامة − تسجّل خصمًا مستقلًا. لإلغاء إضافة سابقة، استخدم «تراجع عن آخر إضافة».\n\n" +
+      "هل تقصد تسجيل خصم جديد؟"
+    )) return;
     state.pointEvents.push({
       id: makeId(),
       studentId,
-      studentName: students.find(item => String(item.id) === String(studentId))?.name || "طالب",
+      studentName,
       groupId: group.id,
       sessionDate,
       points: -1,
@@ -580,8 +594,11 @@
     const group = selectedGroup();
     const sessionDate = el("teacherReaderDate")?.value;
     if (!group || !sessionDate) { showToast("اختر المجموعة وتاريخ الحصة أولًا"); return; }
-    const latest = [...currentPointEvents()].reverse().find(item => Number(item.points) > 0 && !item.undoneBy);
-    if (!latest) { showToast("لا توجد نقطة للتراجع عنها"); return; }
+    const reasonKey = selectedPointReason();
+    const latest = [...currentPointEvents()].reverse().find(item =>
+      Number(item.points) > 0 && !item.undoneBy && (item.reasonKey || "participation") === reasonKey
+    );
+    if (!latest) { showToast("لا توجد إضافة لهذا السبب للتراجع عنها"); return; }
     const undoId = makeId();
     latest.undoneBy = undoId;
     state.pointEvents.push({
