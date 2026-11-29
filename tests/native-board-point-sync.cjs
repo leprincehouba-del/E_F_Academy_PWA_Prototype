@@ -73,6 +73,8 @@ public final class NativePointSyncTest {
   }
   void saveEvents() {}
   void applyArrearsRefusal(PointEvent event) {}
+  void updateStudentCount(String studentId) {}
+  void playCelebration() {}
   String friendly(Exception error) { return error.getMessage(); }
 
   ${extract("private void syncPending()")}
@@ -136,6 +138,13 @@ public final class NativePointSyncTest {
     board.destroyed = true;
     board.pump();
     check(board.worker.isEmpty(), "destroyed activity must not schedule follow-up");
+    NativePointSyncTest missing = new NativePointSyncTest();
+    PointEvent orphan = new PointEvent();
+    orphan.id = "orphan"; orphan.undoOf = "never-accepted"; orphan.points = -1;
+    missing.pointEvents.add(orphan);
+    missing.syncPending();
+    missing.pump();
+    check(orphan.rejected && missing.sends.isEmpty(), "an undo cannot send a deduction when its original is missing");
     System.out.println("PASS: 100 rapid APK taps, retry with same key, and safe activity teardown.");
   }
 }

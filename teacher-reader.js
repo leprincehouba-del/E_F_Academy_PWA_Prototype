@@ -235,18 +235,24 @@
     try {
       const oldest = Date.now() - POINT_RETENTION_MS;
       const parsed = JSON.parse(localStorage.getItem(POINT_QUEUE_KEY) || "[]");
-      state.pointEvents = Array.isArray(parsed)
-        ? parsed.filter(item => item && (item.status === "pending" || new Date(item.createdAt).getTime() >= oldest)).map(item => {
-            if (item.status !== "synced" && Number(item.points) > 0 && item.lastError === BOARD_ARREARS_MESSAGE) item.status = "rejected";
-            return item;
-          })
-        : [];
+      const events = Array.isArray(parsed) ? parsed.filter(Boolean) : [];
+      const undoOrigins = new Set(events
+        .filter(item => item.status === "pending" && item.undoOf).map(item => item.undoOf));
+      state.pointEvents = events.filter(item =>
+        item.status === "pending" || undoOrigins.has(item.id) || new Date(item.createdAt).getTime() >= oldest
+      ).map(item => {
+        if (item.status !== "synced" && Number(item.points) > 0 && item.lastError === BOARD_ARREARS_MESSAGE) item.status = "rejected";
+        return item;
+      });
     } catch { state.pointEvents = []; }
   }
 
   function persistPointEvents() {
     const recent = state.pointEvents.slice(-1200);
-    const olderPending = state.pointEvents.slice(0, -1200).filter(item => item.status === "pending");
+    const undoOrigins = new Set(state.pointEvents
+      .filter(item => item.status === "pending" && item.undoOf).map(item => item.undoOf));
+    const olderPending = state.pointEvents.slice(0, -1200)
+      .filter(item => item.status === "pending" || undoOrigins.has(item.id));
     try {
       localStorage.setItem(POINT_QUEUE_KEY, JSON.stringify([...olderPending, ...recent]));
       state.pointStorageFailed = false;
@@ -515,7 +521,7 @@
         if (!event) break;
         attempted.add(event.id);
         const original = event.undoOf && state.pointEvents.find(item => item.id === event.undoOf);
-        if (original?.status === "rejected") {
+        if (event.undoOf && original?.status !== "synced") {
           event.status = "rejected";
           persistPointEvents();
           pointStatus();

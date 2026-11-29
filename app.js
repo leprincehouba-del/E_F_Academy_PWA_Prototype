@@ -2530,6 +2530,12 @@ function renderManagerPointsStudents() {
     $("managerPointsStudents");
 
   if (!groupSelect || !listBox) return;
+  // Let the page scroll without changing a focused number input.
+  listBox.onwheel = event => {
+    if (event.target === document.activeElement && event.target.classList.contains("manager-points-value")) {
+      event.target.blur();
+    }
+  };
 
   const groupId =
     groupSelect.value;
@@ -2555,7 +2561,7 @@ managerPointsActiveReason = reason;
               <th>الطالب</th>
               <th>رصيد النقاط</th>
               <th>الحصص المتراكمة</th>
-              <th>النقاط</th>
+              <th>النقاط (+ إضافة / − خصم)</th>
             </tr>
           </thead>
 

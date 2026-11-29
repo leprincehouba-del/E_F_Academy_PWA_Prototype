@@ -37,6 +37,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -294,7 +296,7 @@ public final class NativeScreenBoardActivity extends Activity {
     groupLabel = text("لم تُحدد", 14, Color.WHITE);
     groupLabel.setGravity(Gravity.CENTER);
     reasonButton = toolbarButton("السبب: " + reasonLabel(selectedReason));
-    Button undo = toolbarButton("↶ تراجع نقطة");
+    Button undo = toolbarButton("↶ تراجع عن إضافة");
     Button hide = toolbarButton("إخفاء الأسماء");
     Button hideToolbar = toolbarButton("⇧ إخفاء الشريط");
     Button addPdf = toolbarButton("إضافة PDF");
@@ -556,6 +558,7 @@ public final class NativeScreenBoardActivity extends Activity {
     add.setPadding(0, 0, 0, 0);
     Button remove = new Button(this);
     remove.setText("−");
+    remove.setContentDescription("خصم نقطة مستقل للطالب " + student.name);
     remove.setTextSize(22);
     remove.setTextColor(Color.WHITE);
     remove.setBackgroundColor(Color.rgb(174, 52, 48));
@@ -598,12 +601,35 @@ public final class NativeScreenBoardActivity extends Activity {
     pointEvents.add(event);
     saveEvents();
     updateStudentCount(student.id);
-    playCelebration();
     syncPending();
   }
 
   private void removePoint(SupabaseApi.Student student) {
     if (currentGroup == null) return;
+    if (pointCount(student.id) - queuedDeductions(student.id) <= 0) {
+      confirmIndependentDeduction(student);
+      return;
+    }
+    queueDeduction(student);
+  }
+
+  private void confirmIndependentDeduction(SupabaseApi.Student student) {
+    String groupId = currentGroup.id;
+    String reason = selectedReason;
+    String date = today();
+    new AlertDialog.Builder(this)
+        .setTitle("تأكيد خصم مستقل")
+        .setMessage(student.name + ": لا توجد نقاط مؤكدة تكفي للخصم لهذا السبب. "
+            + "لإلغاء إضافة سابقة استخدم زر التراجع.")
+        .setNegativeButton("إلغاء", null)
+        .setPositiveButton("خصم نقطة", (dialog, which) -> {
+          if (!destroyed && currentGroup != null && groupId.equals(currentGroup.id)
+              && reason.equals(selectedReason) && date.equals(today())) queueDeduction(student);
+        })
+        .show();
+  }
+
+  private void queueDeduction(SupabaseApi.Student student) {
     PointEvent deduction = new PointEvent();
     deduction.id = UUID.randomUUID().toString().replace("-", "");
     deduction.studentId = student.id;
@@ -652,9 +678,22 @@ public final class NativeScreenBoardActivity extends Activity {
     if (currentGroup == null) return 0;
     int total = 0;
     for (PointEvent item : pointEvents) {
-      if (!item.rejected && item.studentId.equals(studentId) && item.groupId.equals(currentGroup.id) && item.date.equals(today()) && item.reason.equals(selectedReason)) total += item.points;
+      if (item.synced && matchesPointView(item, studentId)) total += item.points;
     }
     return total;
+  }
+
+  private int queuedDeductions(String studentId) {
+    int pending = 0;
+    for (PointEvent item : pointEvents) {
+      if (!item.synced && !item.rejected && item.points < 0 && matchesPointView(item, studentId)) pending -= item.points;
+    }
+    return pending;
+  }
+
+  private boolean matchesPointView(PointEvent item, String studentId) {
+    return currentGroup != null && item.studentId.equals(studentId) && item.groupId.equals(currentGroup.id)
+        && item.date.equals(today()) && item.reason.equals(selectedReason);
   }
 
   private void updateStudentCount(String studentId) {
@@ -685,8 +724,10 @@ public final class NativeScreenBoardActivity extends Activity {
       List<PointSyncResult> results = new ArrayList<>();
       for (PointEvent event : batch) {
         PointSyncResult original = knownResults.get(event.undoOf);
-        if (original != null && !original.accepted) {
-          if (original.rejected) results.add(new PointSyncResult(event, false, true, original.error));
+        if (!event.undoOf.isEmpty() && (original == null || !original.accepted)) {
+          if (original == null || original.rejected) {
+            results.add(new PointSyncResult(event, false, true, "الإضافة الأصلية غير مؤكدة"));
+          }
           continue;
         }
         try {
@@ -697,6 +738,7 @@ public final class NativeScreenBoardActivity extends Activity {
           String error = accepted ? "" : result.optString("message", "تعذر تسجيل النقطة");
           boolean rejected = event.points > 0 && result.optBoolean("blocked", false) && ARREARS_MESSAGE.equals(error);
           PointSyncResult outcome = new PointSyncResult(event, accepted, rejected, error);
+          outcome.celebrate = accepted && event.points > 0 && !result.optBoolean("already_applied", false);
           knownResults.put(event.id, outcome);
           results.add(outcome);
         } catch (Exception error) {
@@ -711,13 +753,15 @@ public final class NativeScreenBoardActivity extends Activity {
   private void finishPointSync(List<PointSyncResult> results) {
     if (destroyed) return;
     pointSyncRunning = false;
-    boolean rejected = false;
+    String rejection = "";
     for (PointSyncResult result : results) {
       result.event.synced = result.accepted;
       result.event.rejected = result.rejected;
       result.event.error = result.error;
+      if (result.accepted) updateStudentCount(result.event.studentId);
+      if (result.celebrate) playCelebration();
       if (result.rejected) {
-        rejected = true;
+        rejection = result.error;
         applyArrearsRefusal(result.event);
       }
     }
@@ -733,7 +777,7 @@ public final class NativeScreenBoardActivity extends Activity {
     }
     if (!lastError.isEmpty()) status.setText("معلّق " + pending + " — " + lastError);
     else if (pending > 0) status.setText("جارٍ إرسال " + pending + " نقطة…");
-    else if (rejected) status.setText(ARREARS_MESSAGE);
+    else if (!rejection.isEmpty()) status.setText(rejection);
     else status.setText("تم إرسال النقاط");
 
     // A tap while the worker is busy requests one follow-up batch.
@@ -760,6 +804,7 @@ public final class NativeScreenBoardActivity extends Activity {
     final boolean accepted;
     final boolean rejected;
     final String error;
+    boolean celebrate;
 
     PointSyncResult(PointEvent event, boolean accepted, boolean rejected, String error) {
       this.event = event;
@@ -780,9 +825,13 @@ public final class NativeScreenBoardActivity extends Activity {
   private void saveEvents() {
     JSONArray rows = new JSONArray();
     int start = Math.max(0, pointEvents.size() - 1500);
+    Set<String> undoOrigins = new HashSet<>();
+    for (PointEvent event : pointEvents) {
+      if (!event.synced && !event.rejected && !event.undoOf.isEmpty()) undoOrigins.add(event.undoOf);
+    }
     for (int i = 0; i < pointEvents.size(); i++) {
       PointEvent event = pointEvents.get(i);
-      if (i >= start || (!event.synced && !event.rejected)) rows.put(event.toJson());
+      if (i >= start || (!event.synced && !event.rejected) || undoOrigins.contains(event.id)) rows.put(event.toJson());
     }
     prefs.edit().putString("point_events", rows.toString()).apply();
   }
