@@ -85,6 +85,13 @@ export function getDocument(){
     await page.evaluate(() => {
       window.boardSendGate = new Promise(resolve => { window.confirmBoardSend = resolve; });
     });
+    page.once("dialog", dialog => {
+      assert.match(dialog.message(), /خصمًا مستقلًا/);
+      return dialog.dismiss();
+    });
+    await firstStudent.locator('[data-reader-point="remove"]').click();
+    assert.equal(await page.evaluate(() => pointRequests.length), 0, "cancelled independent deduction sends nothing");
+    page.once("dialog", dialog => dialog.accept());
     await firstStudent.locator('[data-reader-point="remove"]').click();
     await page.waitForFunction(() => pointRequests.length === 1);
     assert.equal(await page.locator("#teacherReaderExportPoints").isVisible(), false, "export is not shown while an ordinary request is awaiting acknowledgement");
