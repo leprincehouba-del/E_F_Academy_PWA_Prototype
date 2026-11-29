@@ -20,6 +20,9 @@ function harness(){
 (async()=>{
  let h=harness();
  assert.deepEqual([...h.dom.window.document.querySelectorAll('.manager-points-value')].map(el=>el.dataset.id),['b','a'],'Walaa sees highest balance first');
+ h.input('a').focus();
+ h.input('a').dispatchEvent(new h.dom.window.WheelEvent("wheel",{bubbles:true,deltaY:40}));
+ assert.notEqual(h.dom.window.document.activeElement,h.input('a'),'scrolling cannot step the focused point amount');
  h.input('a').value='5';h.run('saveManagerPointsDraft();renderManagerPointsStudents()');assert.equal(h.input('a').value,'5','Unlabelled draft survives refresh');h.change('a','homework');h.change('b','quiz');h.input('b').value='3';
  await h.run('saveManagerPoints()');let queued=h.calls.filter(x=>x.name==='queue_manager_points_authorized');assert.equal(queued.length,2);assert.deepEqual(queued.map(x=>[x.args.p_student_id,x.args.p_reason_key,x.args.p_points]),[['a','homework',5],['b','quiz',3]]);assert.equal(h.input('a').value,'0');
  h=harness();h.change('a','homework');h.input('a').value='-5';h.change('b','quiz');h.input('b').value='4';

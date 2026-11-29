@@ -98,6 +98,11 @@ async function harness(rpc,online=true,auth={getSession:async()=>session}) {
  assert.deepEqual(slowKeys,['teacher_board_a','teacher_board_a']);
  assert.equal(slow.state.pointEvents[0].status,'synced');
  assert.equal(slow.state.sounds,undefined,'idempotent recovery does not replay the sound');
+ const orphan=await harness(async()=>{throw Error('an undo without its original must never reach the server')});
+ orphan.state.pointEvents=[{...event('undo'),points:-1,undoOf:'missing'}];
+ await orphan.context.sync();
+ assert.equal(orphan.state.pointEvents[0].status,'rejected');
+ assert.equal(orphan.state.retries,undefined);
  const offline=await harness(async()=>{throw Error('must not call offline')},false);
  await offline.context.sync();assert.equal(offline.state.pointEvents[0].status,'pending');
  console.log('PASS: taps during in-flight upload drain completely; no duplicate sends; connection-loss retry; closed-session refusal; offline retention.');
