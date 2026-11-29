@@ -2623,6 +2623,8 @@ managerPointsActiveReason = reason;
                   <td>
                     <input
                       class="manager-points-value"
+                      dir="ltr"
+                      aria-label="نقاط ${escapeHtml(student.name)}. العدد السالب خصم"
                       data-id="${student.id}"
                       data-blocked="${blocked ? "true" : "false"}"
                       type="number"
@@ -2646,6 +2648,18 @@ managerPointsActiveReason = reason;
         لا يوجد طلاب في هذه المجموعة
       </div>
     `;
+}
+
+function confirmPointDeductions(deductions) {
+  if (!deductions.length) return true;
+  const lines = deductions.map(({ studentName, points, reasonText }) =>
+    `• ${studentName}: خصم ${Math.abs(points)} نقطة — ${reasonText}`
+  );
+  return window.confirm(
+    "راجع عمليات خصم النقاط قبل الحفظ.\n\n" +
+    lines.join("\n") +
+    "\n\nاضغط موافق لو الخصم مقصود، أو إلغاء لتصحيح القيم."
+  );
 }
 
 async function saveManagerPoints() {
@@ -2687,13 +2701,14 @@ async function saveManagerPoints() {
         if (points === 0) continue;
         const student = students.find(item => String(item.id) === studentId && String(item.group) === selectedGroupId);
         if (!Number.isInteger(points) || !reasonLabels[reasonKey] || !student) { invalid = true; continue; }
-        entries.push({studentId, points, reasonKey, draftKey,
+        entries.push({studentId, studentName: student.name, points, reasonKey, draftKey,
           reasonText: reasonLabels[reasonKey],
           reasonType: ({homework: "homework", participation: "participation"})[reasonKey] || "manual"});
       }
     }
     if (invalid) return showToast("راجع السبب وعدد النقاط والمجموعة لكل طالب قبل الحفظ");
     if (!entries.length) return showToast("اكتب نقاط طالب واحد على الأقل");
+    if (!confirmPointDeductions(entries.filter(entry => entry.points < 0))) return;
     const supabase = await getSupabase();
     let queued = 0, blocked = 0, closed = 0, failed = 0;
     await mapWithConcurrency(entries, 4, async entry => {
@@ -6115,11 +6130,12 @@ function pendingPointItemHtml(point) {
         "
         title="${safeReason}${recordLabel}"
       >
-        ${safeReason}${recordLabel}
+        ${Number(point.points || 0) < 0 ? "خصم — " : ""}${safeReason}${recordLabel}
       </span>
 
       <input
         class="pending-point-value"
+        dir="ltr"
         type="number"
         step="1"
         value="${Number(point.points || 0)}"
@@ -6997,6 +7013,8 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
 
     <input
       class="session-manual-points"
+      dir="ltr"
+      aria-label="النقاط اليدوية. العدد السالب خصم"
       type="number"
       step="1"
       value="0"
@@ -7191,6 +7209,25 @@ async function verifySavedSessionCompletion(supabase, sessionId, groupId, sessio
 }
 
 let attendanceCloseInProgress = false;
+function attendancePointDeductions(rows) {
+  return rows.flatMap(row => {
+    const studentName = row.querySelector(".student-name")?.textContent.trim() || "طالب";
+    const studentId = row.dataset.id;
+    const result = [];
+    const manualPoints = Number(row.querySelector(".session-manual-points")?.value || 0);
+    if (manualPoints < 0) result.push({ studentId, studentName, points: manualPoints, reasonText: "النقاط اليدوية" });
+
+    for (const item of row.querySelectorAll(".pending-point-item")) {
+      const points = Number(item.querySelector(".pending-point-value")?.value || 0);
+      if (points >= 0 || !Number.isFinite(points)) continue;
+      // Automatic attendance deductions and explicit board taps keep their usual behavior.
+      if (item.dataset.pendingAggregated === "true" && item.dataset.pendingStatus === "approved") continue;
+      result.push({ studentId, studentName, points, reasonText: item.dataset.pendingReason || "نقاط الحصة" });
+    }
+    return result;
+  });
+}
+
 async function saveAttendance(){
   if (attendanceCloseInProgress) {
     showToast("جارٍ حفظ الحصة بالفعل — انتظر حتى يكتمل الحفظ");
@@ -7311,6 +7348,9 @@ if (!existingSession && !startTime) {
   return;
 }
 
+const confirmedDeductions = attendancePointDeductions(rows);
+if (!confirmPointDeductions(confirmedDeductions)) return;
+
 let sessionRow = existingSession || null;
 
 if (!sessionRow) {
@@ -7373,6 +7413,10 @@ if (freshPendingBeforeSave.orphan > 0) {
 
 if (freshPendingBeforeSave.changed > 0) {
   showToast("وصلت نقاط جديدة من ولاء — راجعها ثم اضغط حفظ مرة أخرى");
+  return;
+}
+if (JSON.stringify(attendancePointDeductions(rows)) !== JSON.stringify(confirmedDeductions)) {
+  showToast("قيم الخصم اتغيرت أثناء الحفظ. راجعها واضغط حفظ مرة تانية.");
   return;
 }
 
