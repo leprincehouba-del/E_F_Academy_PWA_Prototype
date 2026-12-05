@@ -19,7 +19,7 @@
     .page { display: none; }
     .page.active-page { display: block; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=teacher-reader-10-recovery">
+  <link rel="stylesheet" href="styles.css?v=teacher-reader-11-touch">
   <title>Mr Mohamed Mahmoud</title>
 </head>
 <body>
@@ -1222,7 +1222,7 @@
 
       <section id="teacherReader" class="page teacher-reader-page" aria-label="سبورة شرح الكتب">
         <div class="teacher-reader-shell">
-          <header class="teacher-reader-header">
+          <header class="teacher-reader-header" data-reader-freezable>
             <div class="teacher-reader-session">
               <select id="teacherReaderGroup" aria-label="مجموعة الحصة">
                 <option value="">اختر المجموعة</option>
@@ -1246,7 +1246,8 @@
                 <input id="teacherReaderPdfInput" type="file" accept="application/pdf,.pdf" hidden>
               </label>
               <button id="teacherReaderRemoveBook" type="button" class="secondary-btn" disabled>حذف الكتاب</button>
-              <button id="teacherReaderUndoPoint" type="button" class="secondary-btn">↶ تراجع عن آخر إضافة</button>
+              <button id="teacherReaderFreezeTouch" type="button" class="secondary-btn">تثبيت السبورة</button>
+              <button id="teacherReaderUndoPoint" type="button" class="secondary-btn">↶ تراجع عن إضافة للطالب المختار</button>
               <div class="teacher-reader-page-jump teacher-reader-screen-page-jump" role="group" aria-label="الانتقال إلى صفحة">
                 <label for="teacherReaderScreenPageNumber">صفحة</label>
                 <input id="teacherReaderScreenPageNumber" type="number" min="1" step="1" inputmode="numeric" value="1" aria-label="رقم الصفحة">
@@ -1281,7 +1282,7 @@
             </div>
           </header>
 
-          <div class="teacher-reader-workspace">
+          <div class="teacher-reader-workspace" data-reader-freezable>
             <aside id="teacherReaderStudentsLeft" class="teacher-reader-students teacher-reader-students-left"></aside>
             <div id="teacherReaderViewport" class="teacher-reader-viewport">
               <div id="teacherReaderEmpty" class="teacher-reader-empty">
@@ -1294,11 +1295,24 @@
             <aside id="teacherReaderStudentsRight" class="teacher-reader-students teacher-reader-students-right"></aside>
           </div>
 
-          <footer class="teacher-reader-status">
-            <span id="teacherReaderStatus">كل ضغطة على اسم الطالب = نقطة مشاركة</span>
+          <footer class="teacher-reader-status" data-reader-freezable>
+            <span id="teacherReaderStatus">اختر اسم الطالب ثم اضغط + أو −</span>
             <button id="teacherReaderExportPoints" type="button" class="secondary-btn" hidden>تنزيل النقاط المعلّقة</button>
             <button id="teacherReaderRetryPoints" type="button" class="secondary-btn" hidden>إعادة إرسال النقاط</button>
           </footer>
+          <div id="teacherReaderTouchOverlay" hidden>
+            <button id="teacherReaderUnlockTouch" type="button" class="secondary-btn">فك تثبيت السبورة</button>
+          </div>
+          <dialog id="teacherReaderTouchDialog" aria-labelledby="teacherReaderTouchTitle">
+            <form>
+              <h2 id="teacherReaderTouchTitle"></h2>
+              <label>رقم القفل<input id="teacherReaderTouchPin" type="password" inputmode="numeric" maxlength="4" required></label>
+              <label>تأكيد الرقم<input id="teacherReaderTouchPinRepeat" type="password" inputmode="numeric" maxlength="4"></label>
+              <p id="teacherReaderTouchMessage" role="status"></p>
+              <button type="submit">تأكيد</button>
+              <button id="teacherReaderTouchCancel" type="button" class="secondary-btn">إلغاء</button>
+            </form>
+          </dialog>
         </div>
       </section>
 
@@ -1603,7 +1617,7 @@
 
   <script src="supabase.js"></script>
   <script src="app.js?v=point-direction-20261129" defer></script>
-  <script src="teacher-reader.js?v=23-protected-undo" defer></script>
+  <script src="teacher-reader.js?v=24-touch-protection" defer></script>
   <dialog id="addGroupDialog">
   <form method="dialog" id="addGroupForm">
     <h3>إضافة مجموعة جديدة</h3>

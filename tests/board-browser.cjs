@@ -77,9 +77,13 @@ export function getDocument(){
     const firstStudent = page.locator("#teacherReaderStudentsLeft [data-reader-student]").first();
     assert.equal(await firstStudent.getAttribute("data-reader-student"), students[0].id);
     assert.equal(await page.locator("#teacherReaderStudentsRight [data-reader-student]").first().getAttribute("data-reader-student"), students[1].id);
+    const firstName = firstStudent.locator("[data-reader-select-student]");
     const firstAdd = firstStudent.locator('[data-reader-point="add"]');
     assert.equal(await firstAdd.isDisabled(), true, "at three overdue sessions the board disables adding");
     assert.match(await firstStudent.innerText(), /متأخرات/);
+    assert.ok(await firstStudent.locator('[data-reader-point="remove"]').isDisabled(), "a deduction requires a student selection");
+    await firstName.click();
+    assert.ok(await firstAdd.isDisabled(), "a selected student with arrears still cannot receive a point");
     await firstAdd.evaluate(button => button.dispatchEvent(new MouseEvent("click")));
     assert.equal(await page.evaluate(() => pointRequests.length), 0, "action guard rejects positives even with a forced click");
     await page.evaluate(() => {
@@ -89,9 +93,11 @@ export function getDocument(){
       assert.match(dialog.message(), /خصمًا مستقلًا/);
       return dialog.dismiss();
     });
+    await firstName.click();
     await firstStudent.locator('[data-reader-point="remove"]').click();
     assert.equal(await page.evaluate(() => pointRequests.length), 0, "cancelled independent deduction sends nothing");
     page.once("dialog", dialog => dialog.accept());
+    await firstName.click();
     await firstStudent.locator('[data-reader-point="remove"]').click();
     await page.waitForFunction(() => pointRequests.length === 1);
     assert.equal(await page.locator("#teacherReaderExportPoints").isVisible(), false, "export is not shown while an ordinary request is awaiting acknowledgement");
@@ -102,13 +108,17 @@ export function getDocument(){
       window.settled = true;
       window.dispatchEvent(new Event("online"));
     });
+    await page.waitForFunction(() => !document.querySelector("#teacherReaderStudentsLeft [data-reader-student] .teacher-reader-student-arrears"));
+    await firstName.click();
     await firstAdd.click();
     await page.waitForFunction(() => document.querySelector("#teacherReaderStudentsLeft .teacher-reader-student-count").textContent === "0");
-    await page.locator("#teacherReaderStudentsLeft [data-reader-student]").last().scrollIntoViewIfNeeded();
-    await page.locator("#teacherReaderStudentsLeft [data-reader-student]").last().locator('[data-reader-point="add"]').click();
+    const lastStudent = page.locator("#teacherReaderStudentsLeft [data-reader-student]").last();
+    await lastStudent.locator("[data-reader-select-student]").click();
+    await lastStudent.locator('[data-reader-point="add"]').click();
     await page.waitForFunction(() => [...document.querySelectorAll("#teacherReaderStudentsLeft .teacher-reader-student-count")].at(-1).textContent === "1");
 
     await page.evaluate(() => { window.testSessionClosed = true; });
+    await firstName.click();
     await firstAdd.click();
     await page.waitForFunction(() => document.getElementById("teacherReaderStatus").textContent.includes("الحصة مقفولة"));
     const downloadPromise = page.waitForEvent("download");
@@ -127,12 +137,25 @@ export function getDocument(){
     assert.equal(await firstAdd.isDisabled(), true);
     assert.equal(await firstStudent.locator('[data-reader-point="remove"]').isDisabled(), true);
     await page.evaluate(() => { window.boardSignedOut = false; window.dispatchEvent(new Event("online")); });
-    await page.waitForFunction(() => !document.querySelector("#teacherReaderStudentsLeft [data-reader-point=add]").disabled);
+    await page.waitForFunction(() => document.getElementById("teacherReaderStatus").textContent.includes("أكد السيرفر"));
+    await firstName.click();
+    assert.equal(await firstAdd.isEnabled(), true);
 
     await page.locator("#teacherReaderPdfInput").setInputFiles({name:"continuous-test.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-test")});
     await page.locator(".teacher-reader-page-wrap").nth(182).waitFor();
     assert.equal(await page.locator(".teacher-reader-page-wrap").count(), 183, "all long-book page positions exist in one continuous document");
     await page.locator('[data-page="2"].rendered').waitFor({timeout:4000});
+    await page.locator("#teacherReaderFreezeTouch").click();
+    await page.locator("#teacherReaderTouchPin").fill("2580");
+    await page.locator("#teacherReaderTouchPinRepeat").fill("2580");
+    await page.locator('#teacherReaderTouchDialog button[type="submit"]').click();
+    await page.locator("#teacherReaderUnlockTouch").waitFor();
+    assert.equal(await page.locator("[data-reader-freezable][inert]").count(), 3);
+    await page.locator("#teacherReaderUnlockTouch").click();
+    await page.locator("#teacherReaderTouchPin").fill("2580");
+    await page.locator('#teacherReaderTouchDialog button[type="submit"]').click();
+    await page.locator("#teacherReaderUnlockTouch").waitFor({state:"hidden"});
+    assert.equal(await page.locator("[data-reader-freezable][inert]").count(), 0);
     const adjacent = await page.evaluate(() => {
       const viewport = document.getElementById("teacherReaderViewport");
       const pages = [...document.querySelectorAll(".teacher-reader-page-wrap")];

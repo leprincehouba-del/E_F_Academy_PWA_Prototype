@@ -154,7 +154,7 @@ const rosterResult = vm.runInNewContext(`
   const el = id => document.getElementById(id);
   const studentsForGroup = () => Array.from({length:101}, (_,i) => ({id:"student-"+i,name:"طالب "+i,points:i,dueSessions:i===0?3:2}));
   const BOARD_ARREARS_LIMIT = 3, BOARD_ARREARS_MESSAGE = "موقوف بسبب المتأخرات";
-  const pointCount = () => 0; const safe = value => String(value); const pointStatus = () => {};
+  const pointCount = () => 0; const safe = value => String(value); const updatePointSelection = () => {};
   const addPoint = () => {}; const removePoint = () => {};
   ${appFunction("rankStudentsByPoints")}
   ${readerFunction("renderStudents")}
@@ -165,11 +165,12 @@ const rosterResult = vm.runInNewContext(`
      second: el('teacherReaderStudentsRight').firstElementChild.dataset.readerStudent,
      right: el('teacherReaderStudentsRight').children.length,
      addTargets: document.querySelectorAll('.teacher-reader-student-add').length,
-     blockedAdds: document.querySelectorAll('.teacher-reader-student-add:disabled').length,
-     removeTargets: document.querySelectorAll('.teacher-reader-student-remove:enabled').length });
+     blockedAdds: document.querySelectorAll('.teacher-reader-student-add[data-reader-arrears="true"]').length,
+     removeTargets: document.querySelectorAll('.teacher-reader-student-remove').length,
+     enabledActions: document.querySelectorAll('[data-reader-point]:enabled').length });
 `, { require });
 assert.deepEqual(JSON.parse(JSON.stringify(rosterResult)), {
-  total:101, left:51, right:50, first:"student-100", second:"student-99", addTargets:101, blockedAdds:1, removeTargets:101
+  total:101, left:51, right:50, first:"student-100", second:"student-99", addTargets:101, blockedAdds:1, removeTargets:101, enabledActions:0
 });
 
 const studentCardOrder = vm.runInNewContext(`
@@ -229,3 +230,73 @@ assert.match(migration, /INSERT INTO public\.point_transactions[\s\S]*SELECT p\.
 assert.match(migration, /HAVING sum\(p\.points\) <> 0/, "undone reasons must not create zero-value parent details");
 
 console.log("PASS: continuous PDF scrolling, direct page jump, 101-student touch roster, point-reason aggregation and individual audit preservation.");
+
+{
+  const board = new JSDOM(html, { url: "https://board.test", runScripts: "outside-only" });
+  const context = board.window;
+  const script = `
+    const el = id => document.getElementById(id);
+    const safe = String;
+    const state = { touchLock: { pin: "", locked: false }, pointSelection: null, pointSelectionTimer: 0 };
+    const POINT_SELECTION_MS = 5000, TOUCH_LOCK_KEY = "touch-test";
+    const BOARD_ARREARS_LIMIT = 3;
+    const BOARD_ARREARS_MESSAGE = "arrears";
+    const selectedGroup = () => ({ id: "group" });
+    const studentsForGroup = () => [{ id: "a", name: "أحمد" }, { id: "b", name: "بسمة", dueSessions: 3 }];
+    const rankStudentsByPoints = roster => roster;
+    const pointCount = () => 0;
+    const calls = [];
+    const addPoint = id => calls.push([id, 1]);
+    const removePoint = id => calls.push([id, -1]);
+    const BOARD_CLOSED_MESSAGE = "closed";
+    const pointEntryMessage = () => "";
+    const currentPointEvents = () => [];
+    const showToast = message => { throw Error(message); };
+    ${["pointStatus", "clearPointSelection", "updatePointSelection", "selectPointStudent",
+       "consumePointSelection", "renderStudents", "renderTouchLock", "changeTouchLock",
+       "bindTouchLock"].map(readerFunction).join("\n")}
+    renderStudents();
+    const a = document.querySelector('[data-reader-student="a"]');
+    const b = document.querySelector('[data-reader-student="b"]');
+    const name = row => row.querySelector("[data-reader-select-student]");
+    const button = (row, action) => row.querySelector('[data-reader-point="' + action + '"]');
+    button(a, "add").click();
+    name(a).click();
+    const otherDisabled = button(b, "remove").disabled;
+    button(a, "add").click();
+    button(a, "add").click();
+    name(b).click();
+    const arrearsDisabled = button(b, "add").disabled;
+    button(b, "remove").click();
+    name(a).click();
+    state.pointSelection.expires = 0;
+    button(a, "add").click();
+    const overlay = el("teacherReaderTouchOverlay");
+    const dialog = el("teacherReaderTouchDialog");
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    bindTouchLock();
+    changeTouchLock(true, "2531");
+    const frozen = !overlay.hidden && [...document.querySelectorAll("[data-reader-freezable]")].every(node => node.hasAttribute("inert"));
+    name(a).click();
+    const noArmWhileLocked = !state.pointSelection;
+    el("teacherReaderUnlockTouch").click();
+    const submit = code => {
+      el("teacherReaderTouchPin").value = code;
+      dialog.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true }));
+    };
+    submit("9999");
+    const wrongPinRejected = !overlay.hidden && dialog.open;
+    submit("2531");
+    const unfrozen = overlay.hidden && !dialog.open && !document.querySelector("[data-reader-freezable][inert]");
+    ({ calls, otherDisabled, arrearsDisabled, frozen, noArmWhileLocked, wrongPinRejected, unfrozen });
+  `;
+  const result = vm.runInContext(script, board.getInternalVMContext());
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    calls: [["a", 1], ["b", -1]], otherDisabled: true, arrearsDisabled: true, frozen: true,
+    noArmWhileLocked: true, wrongPinRejected: true, unfrozen: true
+  });
+  context.close();
+  console.log("PASS: student selection is single-use, scoped and expires; touch lock gates the board until correct PIN.");
+
+}

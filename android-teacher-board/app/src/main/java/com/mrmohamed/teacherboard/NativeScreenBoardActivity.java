@@ -47,6 +47,7 @@ import java.util.concurrent.Executors;
 public final class NativeScreenBoardActivity extends Activity {
   private static final String ARREARS_MESSAGE = "النقاط الموجبة متوقفة حتى تسوية المتأخرات";
   private static final int OPEN_PDF = 6201;
+  private static final long POINT_SELECTION_MS = 5_000;
   private static final String[] REASON_KEYS = {
     "participation", "oral_recitation", "written_recitation", "homework",
     "activity", "quiz", "exam", "behavior"
@@ -66,6 +67,14 @@ public final class NativeScreenBoardActivity extends Activity {
   private SupabaseApi api;
   private SharedPreferences prefs;
   private FrameLayout root;
+  private LinearLayout boardScreen;
+  private FrameLayout touchOverlay;
+  private String selectedStudentId;
+  private long pointSelectionExpires;
+  private View selectedStudentName;
+  private Button selectedStudentAdd;
+  private Button selectedStudentRemove;
+  private final Runnable expirePointSelection = this::clearPointSelection;
   private LinearLayout boardLayout;
   private LinearLayout leftStudents;
   private LinearLayout rightStudents;
@@ -201,7 +210,7 @@ public final class NativeScreenBoardActivity extends Activity {
           String saved = prefs.getString("last_group", "");
           SupabaseApi.Group match = null;
           for (SupabaseApi.Group group : groups) if (group.id.equals(saved)) match = group;
-          if (match != null) selectGroup(match); else chooseGroup();
+          if (match != null) selectGroup(match); else if (!isTouchLocked()) chooseGroup();
         });
       } catch (Exception error) {
         main.post(() -> status.setText("تعذر تحميل المجموعات: " + friendly(error)));
@@ -212,6 +221,7 @@ public final class NativeScreenBoardActivity extends Activity {
   private void showBoard() {
     root.removeAllViews();
     LinearLayout screen = new LinearLayout(this);
+    boardScreen = screen;
     screen.setOrientation(LinearLayout.VERTICAL);
     screen.setBackgroundColor(Color.rgb(34, 57, 54));
     LinearLayout navigation = new LinearLayout(this);
@@ -230,6 +240,19 @@ public final class NativeScreenBoardActivity extends Activity {
     navigation.addView(floatingPageButton, new LinearLayout.LayoutParams(dp(112), -1));
     navigation.addView(floatingGroupButton, new LinearLayout.LayoutParams(0, -1, 1f));
     navigation.addView(tools, new LinearLayout.LayoutParams(dp(120), -1));
+    Button freeze = toolbarButton("تثبيت السبورة");
+    freeze.setOnClickListener(v -> {
+      if (prefs.getString("touch_pin", "").isEmpty()) {
+        showTouchPinDialog(false);
+      } else {
+        new AlertDialog.Builder(this).setTitle("تثبيت السبورة")
+            .setMessage("يتوقف لمس الكتاب والأدوات لحد ما تدخل رقم القفل.")
+            .setNegativeButton("إلغاء", null)
+            .setPositiveButton("تثبيت", (dialog, which) -> changeTouchLock(true, prefs.getString("touch_pin", "")))
+            .show();
+      }
+    });
+    navigation.addView(freeze, new LinearLayout.LayoutParams(dp(142), -1));
     screen.addView(navigation, new LinearLayout.LayoutParams(-1, dp(48)));
     toolbarView = createToolbar();
     screen.addView(toolbarView, new LinearLayout.LayoutParams(-1, dp(52)));
@@ -282,6 +305,80 @@ public final class NativeScreenBoardActivity extends Activity {
     screen.addView(boardLayout, new LinearLayout.LayoutParams(-1, 0, 1f));
     root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
 
+    touchOverlay = new FrameLayout(this);
+    touchOverlay.setClickable(true);
+    touchOverlay.setOnGenericMotionListener((view, event) -> true);
+    Button unlock = toolbarButton("فك تثبيت السبورة");
+    unlock.setBackgroundColor(Color.rgb(13, 59, 46));
+    unlock.setTextColor(Color.WHITE);
+    unlock.setOnClickListener(v -> showTouchPinDialog(true));
+    FrameLayout.LayoutParams unlockLayout = new FrameLayout.LayoutParams(dp(185), dp(48), Gravity.TOP | Gravity.RIGHT);
+    unlockLayout.setMargins(dp(8), dp(8), dp(8), 0);
+    touchOverlay.addView(unlock, unlockLayout);
+    root.addView(touchOverlay, new FrameLayout.LayoutParams(-1, -1));
+    renderTouchLock();
+  }
+
+  private boolean isTouchLocked() {
+    return touchOverlay != null && touchOverlay.getVisibility() == View.VISIBLE;
+  }
+
+  private void renderTouchLock() {
+    boolean locked = prefs.getBoolean("touch_locked", false) && !prefs.getString("touch_pin", "").isEmpty();
+    touchOverlay.setVisibility(locked ? View.VISIBLE : View.GONE);
+    boardScreen.setImportantForAccessibility(locked
+        ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    boardScreen.setDescendantFocusability(locked
+        ? android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS : android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
+    if (locked && getCurrentFocus() != null) getCurrentFocus().clearFocus();
+  }
+
+  private boolean changeTouchLock(boolean locked, String pin) {
+    if (!prefs.edit().putBoolean("touch_locked", locked).putString("touch_pin", pin).commit()) {
+      toast("تعذر حفظ إعداد قفل اللمس على الجهاز");
+      return false;
+    }
+    clearPointSelection();
+    renderTouchLock();
+    return true;
+  }
+
+  private EditText touchPinInput(String hint) {
+    EditText pin = input(hint);
+    pin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+    pin.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(4) });
+    return pin;
+  }
+
+  private void showTouchPinDialog(boolean unlock) {
+    LinearLayout fields = new LinearLayout(this);
+    fields.setOrientation(LinearLayout.VERTICAL);
+    fields.setPadding(dp(20), dp(8), dp(20), 0);
+    EditText pin = touchPinInput("رقم القفل");
+    fields.addView(pin);
+    EditText repeat = touchPinInput("تأكيد الرقم");
+    if (!unlock) fields.addView(repeat);
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle(unlock ? "فك تثبيت السبورة" : "اختر رقمًا من ٤ خانات")
+        .setView(fields)
+        .setNegativeButton("إلغاء", null)
+        .setPositiveButton("تأكيد", null)
+        .create();
+    dialog.show();
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+      String value = pin.getText().toString();
+      if (!value.matches("[0-9]{4}")) {
+        pin.setError("اكتب ٤ أرقام");
+        return;
+      }
+      if (unlock ? !value.equals(prefs.getString("touch_pin", "")) : !value.contentEquals(repeat.getText())) {
+        (unlock ? pin : repeat).setError(unlock ? "الرقم غير صحيح" : "الرقمان مختلفان");
+        return;
+      }
+      if (changeTouchLock(!unlock, value)) dialog.dismiss();
+    });
+    pin.requestFocus();
+    dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
   }
 
   private View createToolbar() {
@@ -296,7 +393,7 @@ public final class NativeScreenBoardActivity extends Activity {
     groupLabel = text("لم تُحدد", 14, Color.WHITE);
     groupLabel.setGravity(Gravity.CENTER);
     reasonButton = toolbarButton("السبب: " + reasonLabel(selectedReason));
-    Button undo = toolbarButton("↶ تراجع عن إضافة");
+    Button undo = toolbarButton("↶ تراجع للطالب");
     Button hide = toolbarButton("إخفاء الأسماء");
     Button hideToolbar = toolbarButton("⇧ إخفاء الشريط");
     Button addPdf = toolbarButton("إضافة PDF");
@@ -520,6 +617,7 @@ public final class NativeScreenBoardActivity extends Activity {
 
   private void renderStudents() {
     if (leftStudents == null || rightStudents == null) return;
+    clearPointSelection();
     leftStudents.removeAllViews();
     rightStudents.removeAllViews();
     countViews.clear();
@@ -553,7 +651,8 @@ public final class NativeScreenBoardActivity extends Activity {
     add.setTextSize(22);
     add.setTextColor(Color.WHITE);
     add.setBackgroundColor(blocked ? Color.rgb(96, 108, 112) : Color.rgb(30, 128, 100));
-    add.setEnabled(!blocked);
+    add.setEnabled(false);
+    add.setAlpha(.45f);
     add.setContentDescription(blocked ? ARREARS_MESSAGE : "إضافة نقطة للطالب " + student.name);
     add.setPadding(0, 0, 0, 0);
     Button remove = new Button(this);
@@ -563,17 +662,62 @@ public final class NativeScreenBoardActivity extends Activity {
     remove.setTextColor(Color.WHITE);
     remove.setBackgroundColor(Color.rgb(174, 52, 48));
     remove.setPadding(0, 0, 0, 0);
+    remove.setEnabled(false);
+    remove.setAlpha(.45f);
 
     row.addView(count, new LinearLayout.LayoutParams(dp(42), dp(42)));
     row.addView(name, new LinearLayout.LayoutParams(0, dp(52), 1f));
     row.addView(remove, new LinearLayout.LayoutParams(dp(48), dp(52)));
     row.addView(add, new LinearLayout.LayoutParams(dp(52), dp(52)));
     countViews.put(student.id, count);
-    View.OnClickListener listener = v -> addPoint(student);
-    add.setOnClickListener(listener);
-    if (!blocked) name.setOnClickListener(listener);
-    remove.setOnClickListener(v -> removePoint(student));
+    name.setOnClickListener(v -> selectPointStudent(student, name, add, remove));
+    add.setOnClickListener(v -> {
+      if (consumePointSelection(student.id)) addPoint(student);
+    });
+    remove.setOnClickListener(v -> {
+      if (consumePointSelection(student.id)) removePoint(student);
+    });
     return row;
+  }
+
+  private void selectPointStudent(SupabaseApi.Student student, View name, Button add, Button remove) {
+    if (isTouchLocked() || currentGroup == null) return;
+    clearPointSelection();
+    selectedStudentId = student.id;
+    selectedStudentName = name;
+    selectedStudentAdd = add;
+    selectedStudentRemove = remove;
+    pointSelectionExpires = android.os.SystemClock.elapsedRealtime() + POINT_SELECTION_MS;
+    name.setSelected(true);
+    name.setBackgroundColor(Color.rgb(217, 244, 232));
+    add.setEnabled(!student.awardsBlocked());
+    if (add.isEnabled()) add.setAlpha(1f);
+    remove.setEnabled(true);
+    remove.setAlpha(1f);
+    main.postDelayed(expirePointSelection, POINT_SELECTION_MS);
+  }
+
+  private void clearPointSelection() {
+    main.removeCallbacks(expirePointSelection);
+    if (selectedStudentName != null) {
+      selectedStudentName.setSelected(false);
+      selectedStudentName.setBackgroundColor(Color.TRANSPARENT);
+      selectedStudentAdd.setEnabled(false);
+      selectedStudentAdd.setAlpha(.45f);
+      selectedStudentRemove.setEnabled(false);
+      selectedStudentRemove.setAlpha(.45f);
+    }
+    selectedStudentId = null;
+    selectedStudentName = null;
+    selectedStudentAdd = null;
+    selectedStudentRemove = null;
+  }
+
+  private boolean consumePointSelection(String studentId) {
+    if (isTouchLocked() || studentId == null || !studentId.equals(selectedStudentId)) return false;
+    boolean fresh = android.os.SystemClock.elapsedRealtime() < pointSelectionExpires;
+    clearPointSelection();
+    return fresh;
   }
 
   private ScrollView studentScroll(LinearLayout content) {
@@ -645,17 +789,21 @@ public final class NativeScreenBoardActivity extends Activity {
   }
 
   private void undoPoint() {
-    if (currentGroup == null) return;
+    String studentId = selectedStudentId;
+    if (currentGroup == null || !consumePointSelection(studentId)) {
+      toast("اختر اسم الطالب قبل التراجع");
+      return;
+    }
     PointEvent original = null;
     for (int i = pointEvents.size() - 1; i >= 0; i--) {
       PointEvent item = pointEvents.get(i);
-      if (!item.rejected && item.points > 0 && item.groupId.equals(currentGroup.id) && item.date.equals(today()) && item.reason.equals(selectedReason) && !item.undone) {
+      if (!item.rejected && item.points > 0 && item.studentId.equals(studentId) && matchesPointView(item, studentId) && !item.undone) {
         original = item;
         break;
       }
     }
     if (original == null) {
-      toast("لا توجد نقطة للتراجع عنها لهذا السبب");
+      toast("لا توجد إضافة لهذا الطالب والسبب للتراجع عنها");
       return;
     }
     original.undone = true;
@@ -1138,6 +1286,7 @@ public final class NativeScreenBoardActivity extends Activity {
 
   @Override protected void onPause() {
     main.removeCallbacks(arrearsRefresh);
+    clearPointSelection();
     super.onPause();
   }
 

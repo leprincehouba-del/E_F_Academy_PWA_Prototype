@@ -10,6 +10,8 @@
   const DB_VERSION = 1;
   const POINT_QUEUE_KEY = "ef_teacher_reader_points_v1";
   const READING_PROGRESS_PREFIX = "ef_teacher_reader_progress_v1";
+  const TOUCH_LOCK_KEY = "ef_teacher_reader_touch_lock_v1";
+  const POINT_SELECTION_MS = 5000;
   const POINT_RETENTION_MS = 45 * 24 * 60 * 60 * 1000;
   const el = id => document.getElementById(id);
 
@@ -48,6 +50,9 @@
     pointAuthChecking: true,
     audioContext: null,
     selectedReason: "participation",
+    pointSelection: null,
+    pointSelectionTimer: 0,
+    touchLock: { pin: "", locked: false },
     openingBook: false,
     bookGeneration: 0,
     bookRequest: 0,
@@ -337,11 +342,12 @@
     if (forceControls || state.blockedPointEntry !== blocked) {
       state.blockedPointEntry = blocked;
       for (const button of document.querySelectorAll("[data-reader-point]")) {
-        button.disabled = blocked || button.dataset.readerArrears === "true";
+        button.disabled = blocked || button.dataset.readerArrears === "true" ||
+          state.pointSelection?.studentId !== button.closest("[data-reader-student]")?.dataset.readerStudent;
       }
     }
     const undo = el("teacherReaderUndoPoint");
-    if (undo) undo.disabled = Boolean(entryMessage);
+    if (undo) undo.disabled = blocked || !state.pointSelection;
     if (!selectedGroup()) status.textContent = "اختر المجموعة أولًا";
     else if (state.pointSignInRequired || !navigator.onLine || state.pointAuthChecking) status.textContent =
       pending.length ? `${entryMessage} — في انتظار الإرسال: ${pending.length}` : entryMessage;
@@ -360,6 +366,35 @@
     }
   }
 
+  function clearPointSelection() {
+    clearTimeout(state.pointSelectionTimer);
+    state.pointSelection = null;
+    updatePointSelection();
+  }
+
+  function updatePointSelection() {
+    for (const button of document.querySelectorAll("[data-reader-select-student]")) {
+      const selected = state.pointSelection?.studentId === button.closest("[data-reader-student]").dataset.readerStudent;
+      button.setAttribute("aria-pressed", String(selected));
+    }
+    pointStatus(true);
+  }
+
+  function selectPointStudent(studentId) {
+    if (state.touchLock.locked || !selectedGroup()) return;
+    clearTimeout(state.pointSelectionTimer);
+    state.pointSelection = { studentId, expires: performance.now() + POINT_SELECTION_MS };
+    state.pointSelectionTimer = setTimeout(clearPointSelection, POINT_SELECTION_MS);
+    updatePointSelection();
+  }
+
+  function consumePointSelection(studentId) {
+    const selection = state.pointSelection;
+    if (!selection || selection.studentId !== studentId || state.touchLock.locked) return false;
+    clearPointSelection();
+    return performance.now() < selection.expires;
+  }
+
   function renderStudents() {
     const left = el("teacherReaderStudentsLeft");
     const right = el("teacherReaderStudentsRight");
@@ -369,20 +404,26 @@
       const blocked = student.dueSessions >= BOARD_ARREARS_LIMIT;
       return `<div class="teacher-reader-student" data-reader-student="${safe(student.id)}">
         <span class="teacher-reader-student-count">${pointCount(student.id)}</span>
-        <span class="teacher-reader-student-name">${safe(student.name)}${blocked ? ' <small class="teacher-reader-student-arrears">متأخرات</small>' : ""}</span>
+        <button type="button" class="teacher-reader-student-name" data-reader-select-student aria-pressed="false">${safe(student.name)}${blocked ? ' <small class="teacher-reader-student-arrears">متأخرات</small>' : ""}</button>
         <span class="teacher-reader-student-actions">
-          <button type="button" class="teacher-reader-student-remove" data-reader-point="remove" title="خصم مستقل — للتراجع عن إضافة استخدم زر التراجع" aria-label="خصم نقطة من الطالب ${safe(student.name)}">−</button>
-          <button type="button" class="teacher-reader-student-add" data-reader-point="add" data-reader-arrears="${blocked}" aria-label="إضافة نقطة للطالب ${safe(student.name)}" ${blocked ? `disabled title="${BOARD_ARREARS_MESSAGE}"` : ""}>＋</button>
+          <button type="button" class="teacher-reader-student-remove" data-reader-point="remove" disabled title="اختر اسم الطالب قبل الخصم" aria-label="خصم نقطة من الطالب ${safe(student.name)}">−</button>
+          <button type="button" class="teacher-reader-student-add" data-reader-point="add" data-reader-arrears="${blocked}" aria-label="إضافة نقطة للطالب ${safe(student.name)}" disabled ${blocked ? `title="${BOARD_ARREARS_MESSAGE}"` : ""}>＋</button>
         </span>
       </div>`;
     };
     left.innerHTML = list.filter((_, index) => index % 2 === 0).map(button).join("");
     right.innerHTML = list.filter((_, index) => index % 2 === 1).map(button).join("");
     document.querySelectorAll("[data-reader-student]").forEach(item => {
-      item.querySelector('[data-reader-point="add"]')?.addEventListener("click", () => addPoint(item.dataset.readerStudent));
-      item.querySelector('[data-reader-point="remove"]')?.addEventListener("click", () => removePoint(item.dataset.readerStudent));
+      const studentId = item.dataset.readerStudent;
+      item.querySelector("[data-reader-select-student]")?.addEventListener("click", () => selectPointStudent(studentId));
+      item.querySelector('[data-reader-point="add"]')?.addEventListener("click", () => {
+        if (consumePointSelection(studentId)) addPoint(studentId);
+      });
+      item.querySelector('[data-reader-point="remove"]')?.addEventListener("click", () => {
+        if (consumePointSelection(studentId)) removePoint(studentId);
+      });
     });
-    pointStatus(true);
+    updatePointSelection();
   }
 
   function updatePointCounter(studentId) {
@@ -596,15 +637,17 @@
   }
 
   function undoLastPoint() {
-    if (!allowPointEntry()) return;
+    const studentId = state.pointSelection?.studentId;
+    if (!studentId || !consumePointSelection(studentId) || !allowPointEntry()) return;
     const group = selectedGroup();
     const sessionDate = el("teacherReaderDate")?.value;
     if (!group || !sessionDate) { showToast("اختر المجموعة وتاريخ الحصة أولًا"); return; }
     const reasonKey = selectedPointReason();
     const latest = [...currentPointEvents()].reverse().find(item =>
-      Number(item.points) > 0 && !item.undoneBy && (item.reasonKey || "participation") === reasonKey
+      item.studentId === studentId && Number(item.points) > 0 && !item.undoneBy &&
+      (item.reasonKey || "participation") === reasonKey
     );
-    if (!latest) { showToast("لا توجد إضافة لهذا السبب للتراجع عنها"); return; }
+    if (!latest) { showToast("لا توجد إضافة لهذا الطالب والسبب للتراجع عنها"); return; }
     const undoId = makeId();
     latest.undoneBy = undoId;
     state.pointEvents.push({
@@ -1299,13 +1342,92 @@
     setTimeout(() => { state.fitWidth = Math.max(420, Math.min(1050, el("teacherReaderViewport").clientWidth - 38)); renderVisiblePages(true); }, 250);
   }
 
+  function renderTouchLock() {
+    const overlay = el("teacherReaderTouchOverlay");
+    const locked = state.touchLock.locked;
+    overlay.hidden = !locked;
+    for (const content of overlay.parentElement.querySelectorAll("[data-reader-freezable]")) {
+      content.toggleAttribute("inert", locked);
+    }
+    if (locked) {
+      el("teacherReaderViewport").scrollTo?.({
+        top: el("teacherReaderViewport").scrollTop,
+        left: el("teacherReaderViewport").scrollLeft,
+        behavior: "instant"
+      });
+      el("teacherReaderUnlockTouch").focus();
+    }
+  }
+
+  function changeTouchLock(locked, pin) {
+    try {
+      localStorage.setItem(TOUCH_LOCK_KEY, JSON.stringify({ pin, locked }));
+    } catch {
+      showToast("تعذر حفظ إعداد قفل اللمس على الجهاز");
+      return;
+    }
+    state.touchLock = { pin, locked };
+    clearPointSelection();
+    renderTouchLock();
+  }
+
+  function bindTouchLock() {
+    const dialog = el("teacherReaderTouchDialog");
+    const form = dialog.querySelector("form");
+    const input = el("teacherReaderTouchPin");
+    const confirmation = el("teacherReaderTouchPinRepeat");
+    const message = el("teacherReaderTouchMessage");
+    function openPinDialog(unlock) {
+      const setup = !state.touchLock.pin;
+      form.reset();
+      confirmation.parentElement.hidden = !setup;
+      confirmation.required = setup;
+      message.textContent = "";
+      el("teacherReaderTouchTitle").textContent = setup ? "اختر رقمًا من ٤ خانات" : "فك تثبيت السبورة";
+      form.onsubmit = event => {
+        event.preventDefault();
+        const normalize = value => value.replace(/[٠-٩۰-۹]/g, digit =>
+          String(([..."٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹"].indexOf(digit)) % 10));
+        const pin = normalize(input.value);
+        if (!/^\d{4}$/.test(pin) || (setup && pin !== normalize(confirmation.value))) {
+          message.textContent = "اكتب ٤ أرقام متطابقة في الخانتين";
+          return;
+        }
+        if (unlock && pin !== state.touchLock.pin) {
+          message.textContent = "الرقم غير صحيح";
+          input.select();
+          return;
+        }
+        changeTouchLock(!unlock, pin);
+        if (state.touchLock.locked === !unlock) dialog.close();
+      };
+      dialog.showModal();
+      input.focus();
+    }
+    el("teacherReaderFreezeTouch").addEventListener("click", () => {
+      if (!state.touchLock.pin) openPinDialog(false);
+      else if (window.confirm("تثبيت الكتاب والأدوات؟")) changeTouchLock(true, state.touchLock.pin);
+    });
+    el("teacherReaderUnlockTouch").addEventListener("click", () => openPinDialog(true));
+    el("teacherReaderTouchCancel").addEventListener("click", () => dialog.close());
+    dialog.addEventListener("close", () => form.reset());
+    el("teacherReaderTouchOverlay").addEventListener("wheel", event => event.preventDefault(), { passive: false });
+    try {
+      const lock = JSON.parse(localStorage.getItem(TOUCH_LOCK_KEY) || "null");
+      if (/^\d{4}$/.test(lock?.pin)) state.touchLock = { pin: lock.pin, locked: lock.locked === true };
+    } catch {}
+    renderTouchLock();
+  }
+
   function bindEvents() {
+    bindTouchLock();
     bindHandGestures();
     el("teacherReaderViewport")?.addEventListener("scroll", () => {
       if (state.renderScanFrame) return;
       state.renderScanFrame = requestAnimationFrame(() => { state.renderScanFrame = 0; renderVisiblePages(); });
     }, { passive: true });
     el("teacherReaderGroup")?.addEventListener("change", () => {
+      clearPointSelection();
       renderStudents();
       refreshStudentArrears(true);
       syncPoints("retry");
@@ -1314,8 +1436,9 @@
         showToast("تعذر تحميل الكتب لهذه المجموعة");
       });
     });
-    el("teacherReaderDate")?.addEventListener("change", () => { renderStudents(); syncPoints("retry"); });
+    el("teacherReaderDate")?.addEventListener("change", () => { clearPointSelection(); renderStudents(); syncPoints("retry"); });
     el("teacherReaderReason")?.addEventListener("change", event => {
+      clearPointSelection();
       state.selectedReason = event.target.value || "participation";
       try { localStorage.setItem("ef_teacher_reader_reason", state.selectedReason); } catch {}
       renderStudents();
@@ -1381,6 +1504,7 @@
     });
     window.addEventListener("offline", () => { if (state.active) pointStatus(); });
     document.addEventListener("visibilitychange", () => {
+      if (document.hidden) clearPointSelection();
       if (state.active && !document.hidden) { refreshStudentArrears(); syncPoints("retry"); }
     });
     setInterval(() => { if (!document.hidden) refreshStudentArrears(); }, 30000);
@@ -1419,7 +1543,13 @@
     try { await state.activation; }
     finally { state.activation = null; }
   }
-  function deactivate() { persistReadingProgress(); state.active = false; clearTimeout(state.pointRetryTimer); state.pointRetryTimer = 0; }
+  function deactivate() {
+    persistReadingProgress();
+    if (state.pointSelection) clearPointSelection();
+    state.active = false;
+    clearTimeout(state.pointRetryTimer);
+    state.pointRetryTimer = 0;
+  }
 
   window.teacherReader = { activate, deactivate, refresh: () => { populateGroups(); renderStudents(); } };
 

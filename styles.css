@@ -2644,7 +2644,22 @@ dialog form{padding:22px}
   color: #fff;
   background: var(--reader-green);
 }
-.teacher-reader-student-name { flex: 1; text-align: center; }
+.teacher-reader-student-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 34px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: center;
+}
+.teacher-reader-student-name[aria-pressed="true"] {
+  border-color: #16755f;
+  background: #d9f4e8;
+}
 .teacher-reader-student-actions {
   display: flex;
   flex: 0 0 auto;
@@ -2667,7 +2682,8 @@ dialog form{padding:22px}
   line-height: 1;
 }
 .teacher-reader-student-add { background: #16755f; }
-.teacher-reader-student-add:disabled { background: #606c70; cursor: not-allowed; }
+.teacher-reader-student-add:disabled,
+.teacher-reader-student-remove:disabled { background: #606c70; cursor: not-allowed; }
 .teacher-reader-student-arrears { display: block; color: #92401e; font-size: .7em; }
 .teacher-reader-student-remove { background: #b33a36; }
 .teacher-reader-empty {
@@ -2740,3 +2756,21 @@ body.screen-board-account .teacher-reader-screen-page-jump input {
   .teacher-reader-student { font-size: 11px; min-height: 46px; }
   .teacher-reader-student-add { flex-basis: 28px; height: 28px; }
 }
+
+#teacherReaderTouchOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+#teacherReaderUnlockTouch {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  background: #f8fbfa;
+  color: #0d4f3f;
+  border: 2px solid #0d4f3f;
+}
+#teacherReaderTouchDialog form { display: grid; gap: 10px; }
+#teacherReaderTouchDialog input { display: block; }
