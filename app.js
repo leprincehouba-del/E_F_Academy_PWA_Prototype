@@ -651,6 +651,7 @@ let parentLessonContentStudentId = "";
 let parentHomeworkError = "";
 let parentLessonContentError = "";
 let parentSessionDetailsDate = "";
+let parentSessionDetailsId = "";
 let parentSessionDetailsChildId = "";
 
 async function stopParentScheduleRealtime() {
@@ -1098,14 +1099,14 @@ function selectedParentChild() {
   ) || children[0] || null;
 }
 
-function selectedParentSession(sessionDate) {
+function selectedParentSession(sessionDate, sessionId = "") {
   const child = selectedParentChild();
   const sessions = Array.isArray(child?.sessions)
     ? child.sessions
     : [];
 
   return sessions.find(session =>
-    String(session.session_date || "") === String(sessionDate || "")
+    sessionId ? String(session.session_id || "") === sessionId : String(session.session_date || "") === String(sessionDate || "")
   ) || null;
 }
 
@@ -1157,14 +1158,16 @@ function renderParentSessionDetails() {
     return;
   }
 
-  const session = selectedParentSession(parentSessionDetailsDate);
+  const session = selectedParentSession(parentSessionDetailsDate, parentSessionDetailsId);
   if (!session) return;
 
   const lessons = parentLessonContents.filter(lesson =>
-    String(lesson.lesson_date || "") === parentSessionDetailsDate
+    String(lesson.lesson_date || "") === parentSessionDetailsDate &&
+    (!session.group_id || !lesson.group_id || session.group_id === lesson.group_id)
   );
   const assignments = parentHomeworkAssignments.filter(assignment =>
-    String(assignment.homework_date || "") === parentSessionDetailsDate
+    String(assignment.homework_date || "") === parentSessionDetailsDate &&
+    (!child.group_id || !session.group_id || child.group_id === session.group_id)
   );
   const lessonIsLoading =
     parentLessonContentLoading &&
@@ -1174,7 +1177,7 @@ function renderParentSessionDetails() {
     String(parentHomeworkStudentId) === String(child.id);
 
   $("parentSessionDetailsTitle").textContent =
-    parentFormatDate(parentSessionDetailsDate);
+    [parentFormatDate(parentSessionDetailsDate), session.group_name].filter(Boolean).join(" · ");
   $("parentSessionDetailsStudent").textContent =
     [child.name, child.group_name].filter(Boolean).join(" — ");
   $("parentSessionDetailsSummary").innerHTML =
@@ -1218,12 +1221,13 @@ function closeParentSessionDetails() {
   }
 
   parentSessionDetailsDate = "";
+  parentSessionDetailsId = "";
   parentSessionDetailsChildId = "";
 }
 
-function openParentSessionDetails(sessionDate) {
+function openParentSessionDetails(sessionDate, sessionId = "") {
   const child = selectedParentChild();
-  const session = selectedParentSession(sessionDate);
+  const session = selectedParentSession(sessionDate, sessionId);
   const dialog = $("parentSessionDetailsDialog");
 
   if (!child || !session || !dialog) {
@@ -1232,6 +1236,7 @@ function openParentSessionDetails(sessionDate) {
   }
 
   parentSessionDetailsDate = String(sessionDate || "");
+  parentSessionDetailsId = sessionId;
   parentSessionDetailsChildId = String(child.id || "");
   renderParentSessionDetails();
 
@@ -1246,7 +1251,7 @@ function activateParentSessionCards() {
     ?.querySelectorAll("[data-parent-session-date]")
     .forEach(card => {
       card.addEventListener("click", () => {
-        openParentSessionDetails(card.dataset.parentSessionDate);
+        openParentSessionDetails(card.dataset.parentSessionDate, card.dataset.parentSessionId || "");
       });
     });
 }
@@ -1298,7 +1303,7 @@ if (data?.group_id) {
       item.className = "list-item";
 
       const day = document.createElement("strong");
-      day.textContent = schedule.day_name || "";
+      day.textContent = [schedule.day_name, schedule.session_date, schedule.group_name].filter(Boolean).join(" · ");
 
       const time = document.createElement("span");
 const rawTime = String(schedule.start_time || "");
@@ -1489,6 +1494,7 @@ if (reloadResources) {
             <button
               type="button"
               class="list-item parent-session-card"
+              data-parent-session-id="${escapeHtml(session.session_id || "")}"
               data-parent-session-date="${escapeHtml(session.session_date)}"
               aria-label="عرض واجب ومحتوى حصة ${escapeHtml(
                 parentFormatDate(session.session_date)
@@ -1501,6 +1507,7 @@ if (reloadResources) {
                   )}
                 </strong>
 
+                ${session.group_name ? `<span>${escapeHtml(session.group_name)} · ${escapeHtml(scheduleFormatTime(session.start_time))}</span>` : ""}
                 <span>
                   الحضور:
                   ${parentAttendanceLabel(
@@ -2237,14 +2244,14 @@ async function loadScreenBoardData() {
   const [{ data: groupsData, error: groupsError }, { data: studentsData, error: studentsError }] = await Promise.all([
     supabase
       .from("groups")
-      .select("id, code, name, stage, grade, is_active")
+      .select("id, code, name, stage, grade, is_active, one_off_date")
       .eq("is_active", true)
       .order("stage", { ascending: true })
       .order("grade", { ascending: true })
       .order("name", { ascending: true }),
     supabase
       .from("students")
-      .select("id, full_name, group_id, due_sessions_count, points_balance, groups(code)")
+      .select("id, full_name, group_id, due_sessions_count, points_balance, groups(code), student_group_memberships(group_id,starts_on,ends_on)")
       .eq("is_active", true)
       .order("full_name", { ascending: true })
   ]);
@@ -2262,6 +2269,7 @@ async function loadScreenBoardData() {
     name: group.name,
     stage: group.stage,
     grade: group.grade,
+    oneOffDate: group.one_off_date,
     days: [],
     schedules: [],
     time: "",
@@ -2272,6 +2280,7 @@ async function loadScreenBoardData() {
     id: student.id,
     name: student.full_name,
     group: student.groups?.code || "",
+    memberships: student.student_group_memberships || [],
     points: Number(student.points_balance || 0),
     dueSessions: Number(student.due_sessions_count || 0),
     dueAmount: 0,
@@ -2546,11 +2555,9 @@ function renderManagerPointsStudents() {
 managerPointsActiveGroup = groupId;
 managerPointsActiveReason = reason;
 
-  const list = rankStudentsByPoints(students.filter(
-    student =>
-      String(student.group) ===
-      String(groupId)
-  ));
+  const group = groupById(groupId);
+  const date = localDateISO();
+  const list = rankStudentsByPoints(students.filter(student => studentInGroup(student, group, date)));
 
   listBox.innerHTML = list.length
     ? `
@@ -2705,7 +2712,7 @@ async function saveManagerPoints() {
       for (const [studentId, rawPoints] of Object.entries(draft || {})) {
         const points = Number(rawPoints || 0);
         if (points === 0) continue;
-        const student = students.find(item => String(item.id) === studentId && String(item.group) === selectedGroupId);
+        const student = students.find(item => String(item.id) === studentId && studentInGroup(item, groupById(selectedGroupId), sessionDate));
         if (!Number.isInteger(points) || !reasonLabels[reasonKey] || !student) { invalid = true; continue; }
         entries.push({studentId, studentName: student.name, points, reasonKey, draftKey,
           reasonText: reasonLabels[reasonKey],
@@ -2722,7 +2729,7 @@ async function saveManagerPoints() {
         const {data, error} = await supabase.rpc("queue_manager_points_authorized", {
           p_student_id: entry.studentId, p_points: entry.points,
           p_reason_key: entry.reasonKey, p_reason_type: entry.reasonType,
-          p_reason_text: entry.reasonText, p_session_date: sessionDate
+          p_reason_text: entry.reasonText, p_session_date: sessionDate, p_group_id: groupById(selectedGroupId).dbId
         });
         if (error) throw error;
         if (data?.blocked) { blocked++; return; }
@@ -5020,7 +5027,15 @@ function dayNameForDate(dateValue = localDateISO()) {
   return ["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"][date.getDay()];
 }
 
+function studentInGroup(student, group, date = localDateISO()) {
+  if (!group || (group.oneOffDate && group.oneOffDate !== date)) return false;
+  return String(student.group) === String(group.id) || (student.memberships || []).some(membership =>
+    membership.group_id === group.dbId && membership.starts_on <= date &&
+    (!membership.ends_on || date < membership.ends_on));
+}
+
 function attendanceScheduledStartTime(group, sessionDate) {
+  if (group?.oneOffDate) return group.oneOffDate === sessionDate ? group.time : "";
   if (!sessionDate || !Array.isArray(group?.schedules)) return "";
   const targetDay = dayNameForDate(sessionDate);
   return group.schedules.find(slot =>
@@ -5050,7 +5065,8 @@ async function loadStudentsFromSupabase(startupAttempt) {
       points_balance,
       due_sessions_count,
       due_amount,
-      group_id,
+      group_id, school_grade,
+      student_group_memberships(group_id,starts_on,ends_on),
       groups (
         code
       )
@@ -5069,6 +5085,8 @@ async function loadStudentsFromSupabase(startupAttempt) {
     name: student.full_name,
     createdAt: student.created_at,
    group: student.groups?.code || "",
+    schoolGrade: student.school_grade || "",
+    memberships: student.student_group_memberships || [],
     school: student.school_name || "غير محدد",
     phone: student.parent_phone || "",
     points: Number(student.points_balance || 0),
@@ -5128,7 +5146,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         points_balance,
         due_sessions_count,
         due_amount,
-        group_id,
+        group_id, school_grade,
+        student_group_memberships(group_id,starts_on,ends_on),
         groups (code)
       `)
       .eq("is_active", true)
@@ -5144,6 +5163,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         String(student.id),
         student.name,
         student.group,
+        student.schoolGrade || "",
+        student.memberships || [],
         student.school,
         student.phone,
         Number(student.points || 0),
@@ -5160,6 +5181,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         name: student.full_name,
         createdAt: student.created_at,
         group: student.groups?.code || "",
+        schoolGrade: student.school_grade || "",
+        memberships: student.student_group_memberships || [],
         school: student.school_name || "غير محدد",
         phone: student.parent_phone || "",
         points: Number(student.points_balance || 0),
@@ -5181,6 +5204,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         String(student.id),
         student.name,
         student.group,
+        student.schoolGrade || "",
+        student.memberships || [],
         student.school,
         student.phone,
         Number(student.points || 0),
@@ -5248,7 +5273,7 @@ async function refreshStudentSnapshotLive(options = {}) {
         const retainedIds = new Set((roster.rosterRetainedIds || "").split(",").filter(Boolean));
         const expectedIds = new Set(students.filter(student =>
           retainedIds.has(String(student.id)) ||
-          (String(student.group) === String(currentGroupId) &&
+          (studentInGroup(student, groupById(currentGroupId), currentDate) &&
             studentBelongsToAttendanceRoster(student, currentDate, roster.rosterStartTime))
         ).map(student => String(student.id)));
         const membershipChanged =
@@ -5290,7 +5315,7 @@ async function loadScheduleDataFromSupabase(startupAttempt) {
 
     const [groupsResult, schedulesResult] = await Promise.all([
       supabase.from("groups")
-        .select("id, code, name, stage, grade, meeting_days, start_time, session_price, is_active")
+        .select("id, code, name, stage, grade, meeting_days, start_time, session_price, is_active, one_off_date, one_off_billing")
         .eq("is_active", true)
         .order("stage", { ascending: true })
         .order("grade", { ascending: true })
@@ -5326,7 +5351,9 @@ groups.push(
       name: group.name,
       stage: group.stage,
       grade: group.grade,
-      days: schedules.map((schedule) => schedule.day_name),
+      oneOffDate: group.one_off_date,
+      oneOffBilling: group.one_off_billing,
+      days: group.one_off_date ? [] : schedules.map((schedule) => schedule.day_name),
       schedules: schedules.map(schedule => ({
         day_name: schedule.day_name,
         start_time: schedule.start_time,
@@ -5475,7 +5502,9 @@ document
 }
 
 function populateSelects(){
-  const groupOptions = groups.map(g=>`<option value="${g.id}">${g.name} — ${g.time}</option>`).join("");
+  const groupOptions = list => list.map(g =>
+    `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)} — ${escapeHtml(g.oneOffDate || g.time)}</option>`
+  ).join("");
   const studentGroupFilter = $("studentGroupFilter");
 
 if (studentGroupFilter) {
@@ -5495,7 +5524,7 @@ if (studentGroupFilter) {
     if (!element) return;
 
     const previousValue = element.value;
-    element.innerHTML = groupOptions;
+    element.innerHTML = groupOptions(id === "groupSelect" ? groups : groups.filter(group => !group.oneOffDate));
 
     if (previousValue && [...element.options].some(
       option => String(option.value) === String(previousValue)
@@ -6656,8 +6685,10 @@ async function registerAttendanceRowArrearsPayment() {
 function attendanceRowExpectsPackage(
   student,
   savedAttendance,
-  sessionDate
+  sessionDate,
+  billing
 ) {
+  if (billing === "free" || billing === "separate") return false;
   if (savedAttendance?.package_consumed === true) {
     return true;
   }
@@ -6675,16 +6706,19 @@ function attendanceRowExpectsPackage(
 function attendancePaymentControlMarkup(
   student,
   savedAttendance,
-  sessionDate
+  sessionDate,
+  billing
 ) {
+  if (billing === "free") return '<strong>حصة مجانية</strong><input type="hidden" class="payment-status" value="free">';
   const packageConsumed =
     savedAttendance?.package_consumed === true;
   const expectsPackage = attendanceRowExpectsPackage(
     student,
     savedAttendance,
-    sessionDate
+    sessionDate, billing
   );
 
+  if (billing === "package" && !expectsPackage) return '<strong>تحتاج باقة سارية</strong><input type="hidden" class="payment-status" value="paid">';
   if (expectsPackage) {
     const remaining = Number(student.packageSessions || 0);
     return `
@@ -6715,13 +6749,13 @@ function attendancePaymentControlMarkup(
         <option value="due">إضافة للحساب</option>
         <option value="free">حصة مجانية</option>
       </select>
-      <button
+      ${billing === "separate" ? "" : `<button
         type="button"
         class="attendance-open-package-btn"
         data-student-id="${student.id}"
       >
         تسجيل باقة
-      </button>
+      </button>`}
     </div>
   `;
 }
@@ -6806,6 +6840,10 @@ async function loadAttendance(){
   const selectedSessionDateAtStart = $("sessionDate")?.value || "";
   const group = groupById(groupId);
   if (!group || !selectedSessionDateAtStart) return;
+  if (group.oneOffDate && group.oneOffDate !== selectedSessionDateAtStart) {
+    $("attendanceBody").innerHTML = `<tr><td colspan="6">ميعاد الحصة الإضافية يوم ${escapeHtml(group.oneOffDate)}</td></tr>`;
+    return;
+  }
 
   const isCurrentAttendanceLoad = () =>
     loadVersion === attendanceLoadVersion &&
@@ -6904,7 +6942,7 @@ const expectedSessionTime = normalizeSessionStartTime(
 );
 
 const currentGroupStudents = students.filter(student =>
-  String(student.group) === String(groupId) &&
+  studentInGroup(student, group, selectedSessionDate) &&
   studentBelongsToAttendanceRoster(student, selectedSessionDate, expectedSessionTime)
 );
 
@@ -6945,7 +6983,7 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
       data-package-expected="${attendanceRowExpectsPackage(
         s,
         existingAttendanceByStudent.get(String(s.id)),
-        selectedSessionDate
+        selectedSessionDate, group.oneOffBilling
       )}"
       data-package-consumed="${existingAttendanceByStudent.get(String(s.id))?.package_consumed === true}"
       data-existing-payment-status="${existingAttendanceByStudent.get(String(s.id))?.payment_status || ""}"
@@ -6965,7 +7003,7 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
     ${attendancePaymentControlMarkup(
       s,
       existingAttendanceByStudent.get(String(s.id)),
-      selectedSessionDate
+      selectedSessionDate, group.oneOffBilling
     )}
   </td>
 
@@ -7522,6 +7560,10 @@ for (const row of rows) {
       {p_session_id:sessionRow.id,p_rows:batchRows}
     );
     if (batchError) {
+      if (batchError.message === "NO_PACKAGE_FOR_EXTRA_CLASS") {
+        showToast("تعذر حفظ الحصة: يوجد طالب حاضر بلا باقة سارية");
+        return;
+      }
       if (batchError.message === "SESSION_NOT_ON_SCHEDULE") {
         showToast("الحصة غير موجودة في الجدول في التاريخ المختار");
         return;
@@ -8037,7 +8079,8 @@ function renderStudents() {
       !selectedGroupId ||
       String(s.group) === String(selectedGroupId) ||
       String(group?.id) === String(selectedGroupId) ||
-      String(group?.code) === String(selectedGroupId);
+      String(group?.code) === String(selectedGroupId) ||
+      (s.memberships?.length && studentInGroup(s, groupById(selectedGroupId), localDateISO()));
     return matchesName && matchesGroup;
   }));
 
@@ -8118,7 +8161,7 @@ function populateEditStudentGroupOptions(selectedGroupId = "") {
 
   const gradeGroups = groups.filter(
     group =>
-      group?.dbId &&
+      group?.dbId && !group.oneOffDate &&
       String(group.grade || "") === String(grade)
   );
 
@@ -8168,6 +8211,7 @@ function openStudentEditDialog(studentId) {
   const seenGrades = new Set();
 
   groups.forEach(group => {
+    if (group.oneOffDate) return;
     const grade = String(group.grade || "");
     if (!grade || seenGrades.has(grade)) return;
     seenGrades.add(grade);
@@ -8200,6 +8244,16 @@ function openStudentEditDialog(studentId) {
     String(currentGroup?.grade || grades[0] || "");
 
   populateEditStudentGroupOptions(student.group);
+  const schoolGrades = ["kg", ...Array.from({ length: 6 }, (_, i) => "primary_" + (i + 1)),
+    ...Array.from({ length: 3 }, (_, i) => "prep_" + (i + 1)),
+    ...Array.from({ length: 3 }, (_, i) => "secondary_" + (i + 1))];
+  $("editStudentSchoolGrade").innerHTML = '<option value="">حسب المجموعة الأساسية</option>' +
+    schoolGrades.map(grade => `<option value="${grade}">${escapeHtml(scheduleGradeName(grade))}</option>`).join("");
+  $("editStudentSchoolGrade").value = student.schoolGrade || "";
+  const date = localDateISO();
+  $("editStudentAdditionalGroups").innerHTML = groups.filter(group => !group.oneOffDate && group.id !== student.group)
+    .map(group => `<label><input type="checkbox" value="${escapeHtml(group.dbId)}" ${studentInGroup(student, group, date) ? "checked" : ""}>
+      ${escapeHtml(group.name)}</label>`).join("");
 
   $("editStudentInfo").innerHTML = `
     <div>
@@ -8280,20 +8334,13 @@ async function saveStudentEdits() {
     }
 
     const supabase = await getSupabase();
-    const { data, error } = await supabase
-      .from("students")
-      .update({
-        full_name: name,
-        school_name: school || null,
-        parent_phone: phone || null,
-        group_id: targetGroup.dbId
-      })
-      .eq("id", student.id)
-      .select("id")
-      .maybeSingle();
-
+    const additionalGroups = [...$("editStudentAdditionalGroups").querySelectorAll("input:checked")].map(input => input.value);
+    const { error } = await supabase.rpc("save_student_group_profile", {
+      p_student: student.id, p_name: name, p_school: school || null, p_phone: phone,
+      p_primary_group: targetGroup.dbId, p_school_grade: $("editStudentSchoolGrade").value || null,
+      p_additional_groups: additionalGroups
+    });
     if (error) throw error;
-    if (!data?.id) throw new Error("لم يتم تحديث بيانات الطالب");
 
     await loadStudentsFromSupabase();
 
@@ -9404,6 +9451,7 @@ async function applyPoints() {
 }
 
 function pointsStudentGradeKey(student) {
+  if (student.schoolGrade) return student.schoolGrade;
   const group = groupById(student.group);
 
   if (group?.grade) {
@@ -10101,6 +10149,79 @@ function renderScheduleGrid(scheduleItems, selectedDay = "") {
     });
 }
 
+let oneOffClassAttempt = null;
+
+function openOneOffClass() {
+  if (currentAppRole !== "owner" || $("saveOneOffClassBtn").disabled) return;
+  const dialog = $("oneOffClassDialog");
+  dialog.querySelector("form").reset();
+  oneOffClassAttempt = null;
+  $("oneOffClassDate").min = localDateISO();
+  $("oneOffClassDate").value = localDateISO();
+  $("oneOffGroupPicker").innerHTML = '<option value="">اختر المجموعة</option>' +
+    groups.filter(group => !group.oneOffDate).map(group =>
+      `<option value="${escapeHtml(group.id)}">${escapeHtml(group.name)}</option>`).join("");
+  $("oneOffStudentPicker").innerHTML = [...students].sort((a, b) => a.name.localeCompare(b.name, "ar")).map(student =>
+    `<label class="list-item"><input type="checkbox" value="${escapeHtml(student.id)}">
+      ${escapeHtml(student.name)} — ${escapeHtml(groupById(student.group)?.name || "")}</label>`).join("");
+  updateOneOffBilling();
+  dialog.showModal();
+}
+
+function updateOneOffBilling() {
+  const separate = $("oneOffClassBilling").value === "separate";
+  $("oneOffPriceField").hidden = !separate;
+  $("oneOffClassPrice").required = separate;
+}
+
+function selectOneOffGroup() {
+  const group = groupById($("oneOffGroupPicker").value);
+  const date = $("oneOffClassDate").value;
+  const ids = new Set(students.filter(student => studentInGroup(student, group, date)).map(student => student.id));
+  $("oneOffStudentPicker").querySelectorAll("input").forEach(input => {
+    if (ids.has(input.value)) input.checked = true;
+  });
+}
+
+function filterOneOffStudents() {
+  const term = $("oneOffStudentSearch").value.trim().toLocaleLowerCase("ar");
+  $("oneOffStudentPicker").querySelectorAll("label").forEach(label => {
+    label.hidden = !label.textContent.toLocaleLowerCase("ar").includes(term);
+  });
+}
+
+async function saveOneOffClass(event) {
+  event.preventDefault();
+  const button = $("saveOneOffClassBtn");
+  if (currentAppRole !== "owner" || button.disabled) return;
+  const request = {
+    p_name: $("oneOffClassName").value.trim(), p_date: $("oneOffClassDate").value,
+    p_time: $("oneOffClassTime").value, p_billing: $("oneOffClassBilling").value,
+    p_price: $("oneOffClassBilling").value === "separate" ? Number($("oneOffClassPrice").value) : 0,
+    p_students: [...$("oneOffStudentPicker").querySelectorAll("input:checked")].map(input => input.value).sort()
+  };
+  if (!request.p_name) return showToast("اكتب اسم الحصة");
+  if (!request.p_students.length) return showToast("اختر طالبًا واحدًا على الأقل");
+  const key = JSON.stringify(request);
+  if (oneOffClassAttempt?.key !== key) oneOffClassAttempt = { key, id: crypto.randomUUID() };
+  button.disabled = true;
+  try {
+    const db = await getSupabase();
+    const { error } = await db.rpc("create_one_off_class", { ...request, p_id: oneOffClassAttempt.id });
+    if (error) throw error;
+    $("oneOffClassDialog").close();
+    const loaded = await loadScheduleDataFromSupabase();
+    if (loaded !== false) renderAll();
+    showToast("تم تسجيل الحصة الإضافية في الجدول");
+  } catch (error) {
+    console.error("Extra class save failed:", error);
+    showToast(error?.message === "INVALID_ONE_OFF_ROSTER" ?
+      "راجع الطلاب وموعد الحصة. لازم يكونوا مسجلين قبل بدايتها." : "تعذر حفظ الحصة الإضافية");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderSchedule() {
   const groupSelect = $("scheduleGroupSelect");
   const groupInfo = $("scheduleGroupInfo");
@@ -10121,12 +10242,18 @@ function renderSchedule() {
   ) {
     return;
   }
+  $("openOneOffClassBtn")?.classList.toggle("hidden", currentAppRole !== "owner");
+  const extraList = $("oneOffScheduleList");
+  if (extraList) extraList.innerHTML = scheduleGroups.filter(group => group.one_off_date && group.one_off_date >= localDateISO())
+    .sort((a, b) => a.one_off_date.localeCompare(b.one_off_date) || a.start_time.localeCompare(b.start_time))
+    .map(group => `<div class="list-item"><strong>${escapeHtml(group.name)}</strong>
+      <span>${escapeHtml(group.one_off_date)} · ${escapeHtml(scheduleFormatTime(group.start_time))}</span></div>`).join("");
   const selectedFormGroup = groupSelect.value;
   const selectedStage = stageFilter.value;
   const selectedGrade = gradeFilter.value;
   const selectedGroup = groupFilter.value;
 
-  const sortedGroups = [...scheduleGroups].sort((a, b) => {
+  const sortedGroups = scheduleGroups.filter(group => !group.one_off_date).sort((a, b) => {
     const stageCompare = String(a.stage || "").localeCompare(
       String(b.stage || ""),
       "ar"
@@ -11207,6 +11334,7 @@ $("parentSessionStopSpeechBtn")?.addEventListener(
 $("parentSessionDetailsDialog")?.addEventListener("close", () => {
   stopLessonSpeech();
   parentSessionDetailsDate = "";
+  parentSessionDetailsId = "";
   parentSessionDetailsChildId = "";
 });
 $("parentSessionDetailsDialog")?.addEventListener("click", event => {
@@ -11326,7 +11454,11 @@ window.addEventListener("pageshow", event => {
 
 setToday();
 populateSelects();
-$("groupSelect")?.addEventListener("change", loadAttendance);
+$("groupSelect")?.addEventListener("change", event => {
+  const group = groupById(event.target.value);
+  if (group?.oneOffDate) $("sessionDate").value = group.oneOffDate;
+  loadAttendance();
+});
 $("sessionDate")?.addEventListener("change", event => {
   attendanceDateAutoFollowToday =
     String(event.target?.value || "") === localDateISO();

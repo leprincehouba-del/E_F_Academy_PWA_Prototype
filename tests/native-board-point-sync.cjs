@@ -55,7 +55,7 @@ public final class NativePointSyncTest {
     String optString(String field, String fallback) { return blocked ? ARREARS_MESSAGE : fallback; }
   }
   class Api {
-    JSONObject queuePoint(String student, int points, String key, String date, String reason) {
+    JSONObject queuePoint(String student, int points, String key, String date, String reason, String groupId) {
       sends.merge(key, 1, Integer::sum);
       if (blockPositive && points > 0) return new JSONObject(true);
       recorded.add(key);
