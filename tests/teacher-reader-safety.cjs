@@ -57,7 +57,7 @@ assert.match(source, /goToPage\(Math\.min\(resumePage, state\.pdfDocument\.numPa
   "restored pages must be clamped to the current PDF length");
 assert.match(source, /state\.openingBook = true[\s\S]*state\.openingBook = false[\s\S]*goToPage/,
   "building page one must not overwrite saved progress before restoration");
-assert.match(source, /function deactivate\(\) \{ persistReadingProgress\(\)/,
+assert.match(source, /function deactivate\(\) \{\s*persistReadingProgress\(\)/,
   "leaving the board must save the last visible page");
 assert.match(source, /releasePageBitmap/, "off-screen page bitmaps must be released");
 assert.doesNotMatch(source, /state\.pages\.set\(number, info\);\s*resizeInk\(info\)/, "all page ink bitmaps must not be allocated up front");
@@ -78,7 +78,7 @@ assert.match(nativeBoard, /toolbarButton\("⇧ إخفاء الشريط"\)[\s\S]*
 assert.match(nativeBoard, /floatingPageButton = toolbarButton\("⌗ صفحة"\)[\s\S]*showGoToPageDialog/, "native board must keep direct page navigation visible outside the toolbar");
 assert.match(nativeBoard, /setTitle\("الانتقال إلى صفحة"\)[\s\S]*pdfView\.jumpTo\(requested - 1, true\)/, "native page dialog must validate and open the requested page");
 assert.match(nativeBoard, /putInt\("pdf_page_" \+ groupId, current\)/, "native board must remember the last page for each group");
-assert.match(nativeBuild, /versionCode 45; versionName "0\.45-point-confirmation"/, "native screen APK version must be bumped");
+assert.match(nativeBuild, /versionCode 46; versionName "0\.46-touch-protection"/, "native screen APK version must be bumped");
 
 const readerBody = readerAst.body[0].expression.callee.body.body;
 const functionSource = name => {
@@ -140,3 +140,9 @@ assert.deepEqual(
 );
 
 console.log("PASS: fresh reader markup, navigation, continuous lazy PDF, fast ink, persistence, student rails and point sync wiring.");
+
+assert.match(nativeBoard, /name\.setOnClickListener\(v -> selectPointStudent\(student, name, add, remove\)\)/);
+assert.match(nativeBoard, /if \(consumePointSelection\(student\.id\)\) addPoint\(student\)/);
+assert.match(nativeBoard, /if \(consumePointSelection\(student\.id\)\) removePoint\(student\)/);
+assert.match(nativeBoard, /boolean fresh = .* < pointSelectionExpires;\s*clearPointSelection\(\);\s*return fresh;/);
+assert.match(nativeBoard, /touchOverlay\.setClickable\(true\)[\s\S]*root\.addView\(touchOverlay/);

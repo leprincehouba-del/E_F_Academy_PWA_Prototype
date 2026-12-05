@@ -1,12 +1,12 @@
-const CACHE = "ef-academy-v89-protected-undo";
+const CACHE = "ef-academy-v90-touch-protection";
 // Keep versioned shell assets identical to index.html. This guarantees that an
 // offline first render can satisfy the exact requests, including their query.
 const ASSETS = [
   "./",
   "index.html",
-  "styles.css?v=teacher-reader-10-recovery",
+  "styles.css?v=teacher-reader-11-touch",
   "app.js?v=point-direction-20261129",
-  "teacher-reader.js?v=23-protected-undo",
+  "teacher-reader.js?v=24-touch-protection",
   "supabase.js",
   "logo.png",
   "manifest.webmanifest",
