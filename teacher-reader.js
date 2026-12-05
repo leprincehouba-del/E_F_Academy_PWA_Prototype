@@ -234,11 +234,12 @@
     const select = el("teacherReaderGroup");
     if (!select || typeof groups === "undefined") return;
     const current = select.value;
-    select.innerHTML = '<option value="">اختر المجموعة</option>' + groups.map(group =>
+    const available = groups.filter(group => !group.oneOffDate || group.oneOffDate === today());
+    select.innerHTML = '<option value="">اختر المجموعة</option>' + available.map(group =>
       `<option value="${safe(group.id)}">${safe(group.name)}</option>`
     ).join("");
-    if (groups.some(group => String(group.id) === String(current))) select.value = current;
-    else if (groups[0]) select.value = groups[0].id;
+    if (available.some(group => String(group.id) === String(current))) select.value = current;
+    else if (available[0]) select.value = available[0].id;
   }
 
   function readPointEvents() {

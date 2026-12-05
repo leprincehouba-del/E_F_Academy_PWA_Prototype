@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "android-teacher-board/**"
+      - "tests/native-board-point-sync.cjs"
       - ".github/workflows/native-teacher-board.yml"
 jobs:
   build-native-preview:

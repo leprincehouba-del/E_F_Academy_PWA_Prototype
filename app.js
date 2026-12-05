@@ -2958,18 +2958,17 @@ function renderManagerPointsWorkspace(canEdit = false) {
 
   if (groupSelect) {
     groupSelect.innerHTML =
-      groups.map(group => `
-        <option value="${group.id}">
-          ${group.name}
+      groups.filter(group => !group.oneOffDate || group.oneOffDate === localDateISO()).map(group => `
+        <option value="${escapeHtml(group.id)}">
+          ${escapeHtml(group.name)}
         </option>
       `).join("");
 
     if (
       oldValue &&
-      groups.some(
+      [...groupSelect.options].some(
         group =>
-          String(group.id) ===
-          String(oldValue)
+          group.value === oldValue
       )
     ) {
       groupSelect.value =
@@ -10186,7 +10185,7 @@ function selectOneOffGroup() {
 function filterOneOffStudents() {
   const term = $("oneOffStudentSearch").value.trim().toLocaleLowerCase("ar");
   $("oneOffStudentPicker").querySelectorAll("label").forEach(label => {
-    label.hidden = !label.textContent.toLocaleLowerCase("ar").includes(term);
+    label.classList.toggle("hidden", !label.textContent.toLocaleLowerCase("ar").includes(term));
   });
 }
 
