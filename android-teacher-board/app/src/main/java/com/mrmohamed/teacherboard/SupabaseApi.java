@@ -12,7 +12,6 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -90,8 +89,8 @@ final class SupabaseApi {
     verifyScreenRole();
   }
 
-  List<Group> groups() throws Exception {
-    JSONArray rows = authorizedArray("GET", BASE + "/rest/v1/groups?select=id,name,code&is_active=eq.true&order=name.asc", null);
+  List<Group> groups(String date) throws Exception {
+    JSONArray rows = authorizedArray("GET", BASE + "/rest/v1/groups?select=id,name,code,one_off_date&is_active=eq.true&or=(one_off_date.is.null,one_off_date.eq." + date + ")&order=name.asc", null);
     List<Group> result = new ArrayList<>();
     for (int i = 0; i < rows.length(); i++) {
       JSONObject row = rows.getJSONObject(i);
@@ -102,9 +101,9 @@ final class SupabaseApi {
     return result;
   }
 
-  List<Student> students(String groupId) throws Exception {
-    String encoded = URLEncoder.encode(groupId, StandardCharsets.UTF_8.name());
-    JSONArray rows = authorizedArray("GET", BASE + "/rest/v1/students?select=id,full_name,due_sessions_count&is_active=eq.true&group_id=eq." + encoded + "&order=points_balance.desc,full_name.asc,id.asc", null);
+  List<Student> students(String groupId, String date) throws Exception {
+    JSONObject body = new JSONObject().put("p_group_id", groupId).put("p_session_date", date);
+    JSONArray rows = authorizedArray("POST", BASE + "/rest/v1/rpc/get_board_group_students", body);
     List<Student> result = new ArrayList<>();
     for (int i = 0; i < rows.length(); i++) {
       JSONObject row = rows.getJSONObject(i);
@@ -113,13 +112,14 @@ final class SupabaseApi {
     return result;
   }
 
-  JSONObject queuePoint(String studentId, int points, String eventKey, String sessionDate, String reasonKey) throws Exception {
+  JSONObject queuePoint(String studentId, int points, String eventKey, String sessionDate, String reasonKey, String groupId) throws Exception {
     JSONObject body = new JSONObject()
       .put("p_student_id", studentId)
       .put("p_points", points)
       .put("p_event_key", eventKey)
       .put("p_session_date", sessionDate)
       .put("p_reason_key", reasonKey);
+    if (!groupId.isEmpty()) body.put("p_group_id", groupId);
     return authorizedObject("POST", BASE + "/rest/v1/rpc/queue_screen_teacher_board_point_with_reason", body);
   }
 

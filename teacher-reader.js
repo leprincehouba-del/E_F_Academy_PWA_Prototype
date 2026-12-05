@@ -180,6 +180,9 @@
     const group = selectedGroup();
     if (!group || typeof students === "undefined") return [];
     return students.filter(student => {
+      if (typeof studentInGroup === "function") {
+        return studentInGroup(student, group, el("teacherReaderDate")?.value || today());
+      }
       const resolved = typeof groupById === "function" ? groupById(student.group) : null;
       return String(student.group) === String(group.id) ||
         String(student.group) === String(group.code || "") ||
@@ -198,10 +201,12 @@
     const requestStarted = Date.now();
     try {
       const supabase = await getSupabase();
-      const columns = refreshRanking ? "id, due_sessions_count, points_balance" : "id, due_sessions_count";
-      const { data, error } = await supabase.from("students")
-        .select(columns).eq("group_id", group.dbId).eq("is_active", true);
-      if (error || !state.active || selectedGroup()?.dbId !== group.dbId) return;
+      const sessionDate = el("teacherReaderDate")?.value || today();
+      const { data, error } = await supabase.rpc("get_board_group_students", {
+        p_group_id: group.dbId, p_session_date: sessionDate
+      });
+      if (error || !state.active || selectedGroup()?.dbId !== group.dbId ||
+          (el("teacherReaderDate")?.value || today()) !== sessionDate) return;
       const records = new Map((data || []).map(row => [String(row.id), row]));
       let changed = false;
       for (const student of studentsForGroup()) {
@@ -229,11 +234,12 @@
     const select = el("teacherReaderGroup");
     if (!select || typeof groups === "undefined") return;
     const current = select.value;
-    select.innerHTML = '<option value="">اختر المجموعة</option>' + groups.map(group =>
+    const available = groups.filter(group => !group.oneOffDate || group.oneOffDate === today());
+    select.innerHTML = '<option value="">اختر المجموعة</option>' + available.map(group =>
       `<option value="${safe(group.id)}">${safe(group.name)}</option>`
     ).join("");
-    if (groups.some(group => String(group.id) === String(current))) select.value = current;
-    else if (groups[0]) select.value = groups[0].id;
+    if (available.some(group => String(group.id) === String(current))) select.value = current;
+    else if (available[0]) select.value = available[0].id;
   }
 
   function readPointEvents() {
@@ -478,7 +484,7 @@
     state.pointEvents.push({
       id: makeId(), studentId,
       studentName: student.name,
-      groupId: group.id, sessionDate, points: 1, status: "pending", lastError: "",
+      groupId: group.id, groupDbId: group.dbId, sessionDate, points: 1, status: "pending", lastError: "",
       reasonKey,
       createdAt: new Date().toISOString()
     });
@@ -513,6 +519,7 @@
       studentId,
       studentName,
       groupId: group.id,
+      groupDbId: group.dbId,
       sessionDate,
       points: -1,
       reasonKey,
@@ -577,6 +584,7 @@
             p_session_date: event.sessionDate,
             p_reason_key: event.reasonKey || "participation"
           };
+          if (event.groupDbId) args.p_group_id = event.groupDbId;
           const send = () => boardDeadline(supabase.rpc("queue_screen_teacher_board_point_with_reason", args));
           let response = await send();
           if (boardPointAuthFailed(response.status, response.error) && !refreshed) {
@@ -655,6 +663,7 @@
       studentId: latest.studentId,
       studentName: latest.studentName,
       groupId: latest.groupId,
+      groupDbId: latest.groupDbId,
       sessionDate: latest.sessionDate,
       points: -1,
       reasonKey: latest.reasonKey || "participation",
@@ -1428,6 +1437,7 @@
     }, { passive: true });
     el("teacherReaderGroup")?.addEventListener("change", () => {
       clearPointSelection();
+      if (selectedGroup()?.oneOffDate) el("teacherReaderDate").value = selectedGroup().oneOffDate;
       renderStudents();
       refreshStudentArrears(true);
       syncPoints("retry");

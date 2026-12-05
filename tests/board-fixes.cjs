@@ -199,7 +199,9 @@ assert.deepEqual(JSON.parse(JSON.stringify(studentCardOrder)), { order: ["higher
 const attendanceRoster = appFunction("loadAttendance").match(/const currentGroupStudents[\s\S]*?(?=\n\n  if \(!isCurrentAttendanceLoad)/)[0];
 const sortedRoster = vm.runInNewContext(`
   ${appFunction("rankStudentsByPoints")}
+  ${appFunction("studentInGroup")}
   const groupId = "group-a", selectedSessionDate = "2026-11-26", expectedSessionTime = "12:00";
+  const group = { id: groupId, dbId: "db-group-a" };
   const students = [
     { id: "low", name: "سالم", group: groupId, points: -5 },
     { id: "moved", name: "فارس", group: "group-b", points: 27 },

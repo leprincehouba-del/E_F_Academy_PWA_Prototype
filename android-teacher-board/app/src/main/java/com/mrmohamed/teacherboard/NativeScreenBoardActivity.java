@@ -202,7 +202,7 @@ public final class NativeScreenBoardActivity extends Activity {
     status.setText("جارٍ تحميل المجموعات…");
     io.execute(() -> {
       try {
-        List<SupabaseApi.Group> loaded = api.groups();
+        List<SupabaseApi.Group> loaded = api.groups(today());
         main.post(() -> {
           groups.clear();
           groups.addAll(loaded);
@@ -556,7 +556,7 @@ public final class NativeScreenBoardActivity extends Activity {
   private void loadGroupStudents(SupabaseApi.Group group) {
     io.execute(() -> {
       try {
-        List<SupabaseApi.Student> loaded = api.students(group.id);
+        List<SupabaseApi.Student> loaded = api.students(group.id, today());
         main.post(() -> {
           if (destroyed || currentGroup != group) return;
           students.clear();
@@ -580,7 +580,7 @@ public final class NativeScreenBoardActivity extends Activity {
     io.execute(() -> {
       try {
         Map<String, Integer> counts = new HashMap<>();
-        for (SupabaseApi.Student student : api.students(group.id)) counts.put(student.id, student.dueSessions);
+        for (SupabaseApi.Student student : api.students(group.id, today())) counts.put(student.id, student.dueSessions);
         main.post(() -> {
           if (destroyed || currentGroup != group) return;
           boolean changed = false;
@@ -880,7 +880,7 @@ public final class NativeScreenBoardActivity extends Activity {
         }
         try {
           JSONObject result = api.queuePoint(event.studentId, event.points,
-              "teacher_board_" + event.id, event.date, event.reason);
+              "teacher_board_" + event.id, event.date, event.reason, event.groupId);
           boolean accepted = result.optBoolean("success", false)
               && !result.optBoolean("blocked", false) && !result.optBoolean("closed", false);
           String error = accepted ? "" : result.optString("message", "تعذر تسجيل النقطة");

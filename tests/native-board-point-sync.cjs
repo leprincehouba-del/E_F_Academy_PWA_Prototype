@@ -39,7 +39,7 @@ public final class NativePointSyncTest {
   Runnable duringSend;
 
   static class PointEvent {
-    String id, studentId = "student", date = "2026-11-19", reason = "participation", error = "", undoOf = "";
+    String id, studentId = "student", groupId = "test-group", date = "2026-11-19", reason = "participation", error = "", undoOf = "";
     int points = 1;
     boolean synced, rejected;
   }
@@ -55,7 +55,8 @@ public final class NativePointSyncTest {
     String optString(String field, String fallback) { return blocked ? ARREARS_MESSAGE : fallback; }
   }
   class Api {
-    JSONObject queuePoint(String student, int points, String key, String date, String reason) {
+    JSONObject queuePoint(String student, int points, String key, String date, String reason, String groupId) {
+      if (!"test-group".equals(groupId)) throw new AssertionError("point lost its selected group");
       sends.merge(key, 1, Integer::sum);
       if (blockPositive && points > 0) return new JSONObject(true);
       recorded.add(key);

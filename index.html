@@ -1450,6 +1450,7 @@
         <div>
           <span class="eyebrow">إدارة المواعيد</span>
           <h3 id="scheduleFormTitle">إضافة موعد جديد</h3>
+          <button id="openOneOffClassBtn" type="button" class="secondary-btn hidden" onclick="openOneOffClass()">إضافة حصة إضافية</button>
         </div>
       </div>
 
@@ -1557,6 +1558,7 @@
         </label>
       </div>
 
+      <div id="oneOffScheduleList"></div>
       <div id="scheduleGrid" class="schedule-grid-wrap">
   <div class="list-item">جارٍ تجهيز جدول الحصص...</div>
 </div>
@@ -1616,8 +1618,8 @@
   </dialog>
 
   <script src="supabase.js"></script>
-  <script src="app.js?v=point-direction-20261129" defer></script>
-  <script src="teacher-reader.js?v=24-touch-protection" defer></script>
+  <script src="app.js?v=memberships-20261205" defer></script>
+  <script src="teacher-reader.js?v=25-group-memberships" defer></script>
   <dialog id="addGroupDialog">
   <form method="dialog" id="addGroupForm">
     <h3>إضافة مجموعة جديدة</h3>
@@ -1689,7 +1691,7 @@
         </label>
 
         <label>
-          الصف الدراسي
+          صف المجموعة الأساسية
           <select id="editStudentGrade" required></select>
         </label>
 
@@ -1697,6 +1699,10 @@
           المجموعة
           <select id="editStudentGroup" required></select>
         </label>
+        <label>الصف الدراسي للطالب<select id="editStudentSchoolGrade"></select></label>
+        <fieldset><legend>المجموعات الإضافية</legend>
+          <div id="editStudentAdditionalGroups" style="max-height:12rem;overflow:auto"></div>
+        </fieldset>
       </div>
 
       <p class="student-edit-note">
@@ -1719,6 +1725,30 @@
     </form>
   </dialog>
 
+  <dialog id="oneOffClassDialog" aria-labelledby="oneOffClassTitle">
+    <form onsubmit="saveOneOffClass(event)">
+      <h3 id="oneOffClassTitle">حصة إضافية</h3>
+      <div class="form-grid">
+        <label>اسم الحصة<input id="oneOffClassName" maxlength="120" required></label>
+        <label>التاريخ<input id="oneOffClassDate" type="date" required></label>
+        <label>الساعة<input id="oneOffClassTime" type="time" required></label>
+        <label>طريقة الحساب<select id="oneOffClassBilling" onchange="updateOneOffBilling()">
+          <option value="free">مجانية</option><option value="separate">حساب منفصل</option><option value="package">حصة من الباقة</option>
+        </select></label>
+        <label id="oneOffPriceField" hidden>سعر الحصة<input id="oneOffClassPrice" type="number" min="0.01" max="10000" step="0.01"></label>
+      </div>
+      <div class="inline-fields">
+        <label>إضافة طلاب مجموعة<select id="oneOffGroupPicker"></select></label>
+        <button type="button" class="secondary-btn" onclick="selectOneOffGroup()">إضافة المجموعة للكشف</button>
+      </div>
+      <label>بحث باسم الطالب<input id="oneOffStudentSearch" oninput="filterOneOffStudents()"></label>
+      <div id="oneOffStudentPicker" style="max-height:35vh;overflow:auto"></div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-btn" onclick="document.getElementById('oneOffClassDialog').close()">إلغاء</button>
+        <button id="saveOneOffClassBtn" type="submit">حفظ الحصة</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="attendanceArrearsDialog">
     <form id="attendanceArrearsForm">
       <div class="dialog-head">
