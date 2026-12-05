@@ -40,9 +40,17 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
     },
     from(table) {
       calls.push(table);
-      const query = new Proxy({}, { get: (_target, property) =>
-        property === "then" ? (resolve, reject) => Promise.resolve(resultFor(table)).then(resolve, reject) : () => query
-      });
+      let columns = "";
+      const query = new Proxy({}, { get: (_target, property) => {
+        if (property === "select") return value => { columns = value; return query; };
+        if (property === "then") return (resolve, reject) => {
+          const response = table === "students" && /\bgroups\s*\(/.test(columns)
+            ? { error: { code: "PGRST201", message: "Ambiguous student-group relationship" } }
+            : resultFor(table);
+          return Promise.resolve(response).then(resolve, reject);
+        };
+        return () => query;
+      } });
       return query;
     },
     rpc: async name => { calls.push(name); return { data: [] }; }

@@ -2251,7 +2251,7 @@ async function loadScreenBoardData() {
       .order("name", { ascending: true }),
     supabase
       .from("students")
-      .select("id, full_name, group_id, due_sessions_count, points_balance, groups(code), student_group_memberships(group_id,starts_on,ends_on)")
+      .select("id, full_name, group_id, due_sessions_count, points_balance, groups!students_group_id_fkey(code), student_group_memberships(group_id,starts_on,ends_on)")
       .eq("is_active", true)
       .order("full_name", { ascending: true })
   ]);
@@ -5066,7 +5066,7 @@ async function loadStudentsFromSupabase(startupAttempt) {
       due_amount,
       group_id, school_grade,
       student_group_memberships(group_id,starts_on,ends_on),
-      groups (
+      groups!students_group_id_fkey (
         code
       )
     `)
@@ -5147,7 +5147,7 @@ async function refreshStudentSnapshotLive(options = {}) {
         due_amount,
         group_id, school_grade,
         student_group_memberships(group_id,starts_on,ends_on),
-        groups (code)
+        groups!students_group_id_fkey (code)
       `)
       .eq("is_active", true)
       .order("created_at", { ascending: true });
@@ -9049,7 +9049,7 @@ async function loadDailyPaymentSummary() {
     if (archivedIds.length) {
       const { data: archivedRows, error: archivedError } = await supabase
         .from("students")
-        .select("id, full_name, group_id, groups(code)")
+        .select("id, full_name, group_id, groups!students_group_id_fkey(code)")
         .in("id", archivedIds);
       if (!reportIsCurrent()) return;
       if (archivedError) {
