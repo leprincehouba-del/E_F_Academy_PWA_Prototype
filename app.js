@@ -422,9 +422,8 @@ function restoreAttendanceWorkspaceDraft(sessionStatus = "") {
     if (!row) return;
 
     const statusSelect = row.querySelector(".attendance-status");
-    if (statusSelect && [...statusSelect.options].some(
-      option => option.value === savedRow.status
-    )) {
+    if (statusSelect && row.dataset.attendanceExcluded !== "true" && savedRow.status !== "not_required" &&
+        [...statusSelect.options].some(option => option.value === savedRow.status)) {
       statusSelect.value = savedRow.status;
       statusSelect.dispatchEvent(new Event("change"));
     }
@@ -6833,6 +6832,42 @@ function studentBelongsToAttendanceRoster(student, sessionDate, startTime) {
   return !/\.[0-9]*[1-9][0-9]*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(student.createdAt);
 }
 
+let attendanceExclusionSaving = 0;
+
+async function changeAttendanceExclusion(select, supabase, group, date) {
+  const row = select.closest("tr");
+  const wasExcluded = row.dataset.attendanceExcluded === "true";
+  const excluded = select.value === "not_required";
+  if (wasExcluded === excluded) return;
+  const revert = () => { select.value = wasExcluded ? "not_required" : (row.dataset.lastAttendanceStatus || "present"); };
+  select.disabled = true;
+  attendanceExclusionSaving++;
+  try {
+    const args = { p_group_id: group.dbId, p_session_date: date, p_student_id: row.dataset.id, p_excluded: excluded };
+    let response = await supabase.rpc("set_session_attendance_exclusion", args);
+    if (response.error?.message === "EXCLUSION_HAS_PENDING_POINTS") {
+      if (!window.confirm("فيه نقاط مسجلة للطالب في الحصة دي. تأكيد الاستبعاد وإلغاء نقاط الحصة دي؟")) {
+        revert();
+        return;
+      }
+      response = await supabase.rpc("set_session_attendance_exclusion", { ...args, p_cancel_pending: true });
+    }
+    if (response.error) throw response.error;
+    row.dataset.attendanceExcluded = String(excluded);
+    if (excluded) row.querySelector(".pending-points-list")?.replaceChildren();
+    window.teacherReader?.refreshRoster?.();
+    saveWorkspaceDraftNow();
+    showToast(excluded ? "الطالب غير مطلوب حضوره في الحصة دي" : "الطالب رجع لكشف الحصة");
+  } catch (error) {
+    revert();
+    showToast(error?.message === "ATTENDANCE_ALREADY_SAVED" ? "الحضور محفوظ بالفعل؛ لا يمكن استبعاد الطالب من هذه الحصة" :
+      error?.message === "SESSION_NOT_ON_SCHEDULE" ? "الحصة غير موجودة في الجدول في التاريخ المختار" : "تعذر تعديل كشف الحصة");
+  } finally {
+    select.disabled = false;
+    attendanceExclusionSaving--;
+  }
+}
+
 async function loadAttendance(){
   const loadVersion = ++attendanceLoadVersion;
   const groupId = $("groupSelect")?.value || "";
@@ -6874,6 +6909,7 @@ void refreshWalaaSessionAccessControl();
 // وتكتب فوق البيانات الحقيقية عند استكمال حصة معلقة.
 let existingSessionForLoad = null;
 let existingAttendanceByStudent = new Map();
+let excludedStudents = new Set();
 
 try {
   const sessionDate = selectedSessionDateAtStart;
@@ -6892,6 +6928,12 @@ try {
 
     if (!isCurrentAttendanceLoad()) return;
     existingSessionForLoad = sessionData || null;
+    const { data: exclusions, error: exclusionError } = await supabase.rpc("get_session_attendance_exclusions", {
+      p_group_id: group.dbId, p_session_date: sessionDate
+    });
+    if (!isCurrentAttendanceLoad()) return;
+    if (exclusionError) throw exclusionError;
+    excludedStudents = new Set((exclusions || []).map(String));
 
     if (existingSessionForLoad?.id) {
       const { data: attendanceData, error: attendanceLoadError } = await supabase.rpc(
@@ -6979,6 +7021,7 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
   $("attendanceBody").innerHTML = list.length ? list.map(s=>`
     <tr
       data-id="${s.id}"
+      data-attendance-excluded="${excludedStudents.has(String(s.id))}"
       data-package-expected="${attendanceRowExpectsPackage(
         s,
         existingAttendanceByStudent.get(String(s.id)),
@@ -6995,6 +7038,7 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
           <option value="very_late">متأخر جدًا</option>
           <option value="absent">غائب</option>
           <option value="excused">غائب بعذر</option>
+          ${canEditAccount && !existingAttendanceByStudent.has(String(s.id)) ? '<option value="not_required">غير مطلوب حضوره</option>' : ""}
         </select>
       </td>
       ${canEditAccount ? `
@@ -7158,25 +7202,24 @@ const list = rankStudentsByPoints(existingSessionForLoad?.status === "completed"
     }
 
     const updatePaymentVisibility = () => {
-      const row = select.closest("tr");
-      const paymentCell =
-        row?.querySelector(".payment-cell");
-
-      if (!paymentCell) return;
-
-      const hidePayment =
-        select.value === "absent" ||
-        select.value === "excused";
-
-      paymentCell.style.display =
-        hidePayment ? "none" : "";
+      const excluded = row.dataset.attendanceExcluded === "true";
+      const paymentCell = row.querySelector(".payment-cell");
+      if (paymentCell) paymentCell.style.display = excluded || ["absent","excused"].includes(select.value) ? "none" : "";
+      const pointsInput = row.querySelector(".session-manual-points");
+      if (pointsInput) pointsInput.disabled = excluded;
     };
 
-    select.addEventListener(
-      "change",
-      updatePaymentVisibility
-    );
-
+    select.addEventListener("change", async () => {
+      if (canEditAccount && !savedAttendance) await changeAttendanceExclusion(select, supabase, group, selectedSessionDate);
+      if (select.value !== "not_required") row.dataset.lastAttendanceStatus = select.value;
+      updatePaymentVisibility();
+    });
+    row.dataset.lastAttendanceStatus = select.value;
+    if (row.dataset.attendanceExcluded === "true" && canEditAccount) select.value = "not_required";
+    if (row.dataset.attendanceExcluded === "true" && !canEditAccount) {
+      select.disabled = true;
+      select.add(new Option("غير مطلوب حضوره", "not_required", true, true));
+    }
     updatePaymentVisibility();
   });
 
@@ -7272,14 +7315,20 @@ function attendancePointDeductions(rows) {
 }
 
 async function saveAttendance(){
+  if (attendanceExclusionSaving) {
+    showToast("انتظر تأكيد تعديل كشف الحصة");
+    return;
+  }
   if (attendanceCloseInProgress) {
     showToast("جارٍ حفظ الحصة بالفعل — انتظر حتى يكتمل الحفظ");
     return;
   }
   attendanceCloseInProgress = true;
   try {
-  const rows = [...document.querySelectorAll("#attendanceBody tr[data-id]")];
-  if(!rows.length){showToast("اختر مجموعة بها طلاب أولًا");return;}
+  const allRows = [...document.querySelectorAll("#attendanceBody tr[data-id]")];
+  const rows = allRows.filter(row => row.dataset.attendanceExcluded !== "true");
+  if (!allRows.length) { showToast("اختر مجموعة بها طلاب أولًا"); return; }
+  if (!rows.length) { showToast("لا يوجد طالب مطلوب حضوره في هذه الحصة"); return; }
 
   const selectedSessionDateForWarning = $("sessionDate")?.value || "";
   const todayForAttendanceSave = localDateISO();

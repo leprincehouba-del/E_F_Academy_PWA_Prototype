@@ -50,6 +50,7 @@
     pointAuthChecking: true,
     audioContext: null,
     selectedReason: "participation",
+    boardRoster: null,
     pointSelection: null,
     pointSelectionTimer: 0,
     touchLock: { pin: "", locked: false },
@@ -179,10 +180,12 @@
   function studentsForGroup() {
     const group = selectedGroup();
     if (!group || typeof students === "undefined") return [];
+    const date = el("teacherReaderDate")?.value || today();
+    if (group.dbId) {
+      return state.boardRoster?.groupId === group.dbId && state.boardRoster.date === date
+        ? state.boardRoster.students : [];
+    }
     return students.filter(student => {
-      if (typeof studentInGroup === "function") {
-        return studentInGroup(student, group, el("teacherReaderDate")?.value || today());
-      }
       const resolved = typeof groupById === "function" ? groupById(student.group) : null;
       return String(student.group) === String(group.id) ||
         String(student.group) === String(group.code || "") ||
@@ -207,21 +210,24 @@
       });
       if (error || !state.active || selectedGroup()?.dbId !== group.dbId ||
           (el("teacherReaderDate")?.value || today()) !== sessionDate) return;
-      const records = new Map((data || []).map(row => [String(row.id), row]));
-      let changed = false;
-      for (const student of studentsForGroup()) {
-        const row = records.get(String(student.id));
-        if (!row) continue;
-        if (refreshRanking && row.points_balance != null) {
-          const points = Number(row.points_balance);
-          changed ||= points !== student.points;
-          student.points = points;
-        }
-        if (student.boardArrearsBlockedAt >= requestStarted) continue;
-        const dueSessions = Number(row.due_sessions_count || 0);
-        changed ||= (student.dueSessions >= BOARD_ARREARS_LIMIT) !== (dueSessions >= BOARD_ARREARS_LIMIT);
+      const rows = data || [];
+      const previous = new Map(studentsForGroup().map(student => [String(student.id), student]));
+      const local = new Map(students.map(student => [String(student.id), student]));
+      let changed = previous.size !== rows.length;
+      const roster = rows.map(row => {
+        const id = String(row.id);
+        const existing = previous.get(id) || local.get(id);
+        const student = existing || { id, name: row.full_name };
+        const dueSessions = student.boardArrearsBlockedAt >= requestStarted
+          ? student.dueSessions : Number(row.due_sessions_count || 0);
+        const points = Number(row.points_balance || 0);
+        changed ||= !previous.has(id) || (Number(student.dueSessions) >= BOARD_ARREARS_LIMIT) !== (dueSessions >= BOARD_ARREARS_LIMIT)
+          || (refreshRanking && student.points !== points);
         student.dueSessions = dueSessions;
-      }
+        student.points = points;
+        return student;
+      });
+      state.boardRoster = { groupId: group.dbId, date: sessionDate, students: roster };
       if (changed) renderStudents();
     } catch {
       // Keep the last known values while the connection is unavailable.
@@ -597,9 +603,20 @@
             break;
           }
           const { data, error } = response;
-          if (error) {
+          if (error?.message === "STUDENT_NOT_REQUIRED_FOR_SESSION") {
+            event.status = "rejected";
+            event.retryable = false;
+            event.lastError = "";
+            showToast("الطالب غير مطلوب حضوره في الحصة دي");
+            void refreshStudentArrears(true);
+          } else if (error) {
             event.retryable = !response.status || response.status === 429 || response.status >= 500;
             throw error;
+          }
+          if (event.status === "rejected") {
+            persistPointEvents();
+            pointStatus();
+            continue;
           }
           event.retryable = false;
           if (data?.blocked || data?.closed || data?.success !== true) {
@@ -1446,7 +1463,7 @@
         showToast("تعذر تحميل الكتب لهذه المجموعة");
       });
     });
-    el("teacherReaderDate")?.addEventListener("change", () => { clearPointSelection(); renderStudents(); syncPoints("retry"); });
+    el("teacherReaderDate")?.addEventListener("change", () => { clearPointSelection(); renderStudents(); refreshStudentArrears(true); syncPoints("retry"); });
     el("teacherReaderReason")?.addEventListener("change", event => {
       clearPointSelection();
       state.selectedReason = event.target.value || "participation";
@@ -1517,7 +1534,7 @@
       if (document.hidden) clearPointSelection();
       if (state.active && !document.hidden) { refreshStudentArrears(); syncPoints("retry"); }
     });
-    setInterval(() => { if (!document.hidden) refreshStudentArrears(); }, 30000);
+    setInterval(() => { if (!document.hidden) refreshStudentArrears(); }, 8000);
   }
 
   async function initialize() {
@@ -1557,11 +1574,12 @@
     persistReadingProgress();
     if (state.pointSelection) clearPointSelection();
     state.active = false;
+    state.boardRoster = null;
     clearTimeout(state.pointRetryTimer);
     state.pointRetryTimer = 0;
   }
 
-  window.teacherReader = { activate, deactivate, refresh: () => { populateGroups(); renderStudents(); } };
+  window.teacherReader = { activate, deactivate, refreshRoster: () => refreshStudentArrears(true), refresh: () => { populateGroups(); renderStudents(); } };
 
   const page = el("teacherReader");
   if (page && typeof MutationObserver === "function") {

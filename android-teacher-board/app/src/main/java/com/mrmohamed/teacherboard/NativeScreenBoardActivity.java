@@ -106,7 +106,7 @@ public final class NativeScreenBoardActivity extends Activity {
   private final Runnable arrearsRefresh = new Runnable() {
     @Override public void run() {
       refreshStudentArrears();
-      main.postDelayed(this, 30_000);
+      main.postDelayed(this, 8_000);
     }
   };
   private int selectedInkColor = Color.RED;
@@ -575,23 +575,29 @@ public final class NativeScreenBoardActivity extends Activity {
 
   private void refreshStudentArrears() {
     SupabaseApi.Group group = currentGroup;
-    if (destroyed || group == null || students.isEmpty() || arrearsRefreshGroup == group) return;
+    if (destroyed || group == null || arrearsRefreshGroup == group) return;
     arrearsRefreshGroup = group;
     io.execute(() -> {
       try {
-        Map<String, Integer> counts = new HashMap<>();
-        for (SupabaseApi.Student student : api.students(group.id, today())) counts.put(student.id, student.dueSessions);
+        List<SupabaseApi.Student> refreshed = api.students(group.id, today());
         main.post(() -> {
           if (destroyed || currentGroup != group) return;
-          boolean changed = false;
-          for (SupabaseApi.Student student : students) {
-            Integer dueSessions = counts.get(student.id);
-            if (dueSessions == null) continue;
-            boolean blocked = student.awardsBlocked();
-            student.dueSessions = dueSessions;
-            changed |= blocked != student.awardsBlocked();
+          boolean changed = refreshed.size() != students.size();
+          if (!changed) {
+            for (int index = 0; index < students.size(); index++) {
+              SupabaseApi.Student before = students.get(index);
+              SupabaseApi.Student after = refreshed.get(index);
+              if (!before.id.equals(after.id) || before.awardsBlocked() != after.awardsBlocked()) {
+                changed = true;
+                break;
+              }
+            }
           }
-          if (changed) renderStudents();
+          if (changed) {
+            students.clear();
+            students.addAll(refreshed);
+            renderStudents();
+          }
         });
       } catch (Exception ignored) {
         // Keep the last known status during a disconnect.
@@ -890,7 +896,14 @@ public final class NativeScreenBoardActivity extends Activity {
           knownResults.put(event.id, outcome);
           results.add(outcome);
         } catch (Exception error) {
-          results.add(new PointSyncResult(event, false, false, friendly(error)));
+          String message = friendly(error);
+          if ("STUDENT_NOT_REQUIRED_FOR_SESSION".equals(message)) {
+            PointSyncResult excluded = new PointSyncResult(event, false, true, "الطالب غير مطلوب حضوره");
+            knownResults.put(event.id, excluded);
+            results.add(excluded);
+            continue;
+          }
+          results.add(new PointSyncResult(event, false, false, message));
           break;
         }
       }
