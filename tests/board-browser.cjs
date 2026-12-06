@@ -33,7 +33,7 @@ window.boardSendGate=null;
 window.getSupabase=async()=>({
   auth:{getSession:async()=>({data:{session:window.boardSignedOut?null:{user:{id:"screen-user"}}}})},
   rpc:async(_name,args)=>{
-    if(_name==="get_board_group_students") return {data:[{id:students.find(student=>student.dueSessions===3).id,due_sessions_count:window.settled?2:3}]};
+    if(_name==="get_board_group_students") return {data:students.map(student=>({id:student.id,full_name:student.name,due_sessions_count:window.settled?2:student.dueSessions,points_balance:student.points}))};
     window.pointRequests.push(args);
     if (window.boardSendGate) await window.boardSendGate;
     return window.testSessionClosed ? {data:{closed:true,success:false,message:"الحصة مسجلة أو بدأ إغلاقها بالفعل"}} : {data:{success:true,queued:true}};
