@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS public.session_attendance_exclusions (
   group_id uuid NOT NULL REFERENCES public.groups(id),
   session_date date NOT NULL,
   student_id uuid NOT NULL REFERENCES public.students(id),
+  is_excluded boolean NOT NULL DEFAULT true,
   excluded_by uuid REFERENCES auth.users(id),
   excluded_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (group_id,session_date,student_id)
@@ -22,7 +23,7 @@ BEGIN
     RAISE EXCEPTION 'ATTENDANCE_PERMISSION_DENIED' USING ERRCODE='42501';
   END IF;
   RETURN QUERY SELECT e.student_id FROM public.session_attendance_exclusions e
-  WHERE e.group_id=p_group_id AND e.session_date=p_session_date;
+  WHERE e.group_id=p_group_id AND e.session_date=p_session_date AND e.is_excluded;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.get_session_attendance_exclusions(uuid,date) FROM PUBLIC, anon;
@@ -52,7 +53,7 @@ BEGIN
       AND slot.day_name=(ARRAY['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد'])[EXTRACT(ISODOW FROM p_session_date)::integer]
   ) THEN RAISE EXCEPTION 'SESSION_NOT_ON_SCHEDULE'; END IF;
   IF NOT p_excluded THEN
-    DELETE FROM public.session_attendance_exclusions
+    UPDATE public.session_attendance_exclusions SET is_excluded=false
     WHERE group_id=p_group_id AND session_date=p_session_date AND student_id=p_student_id;
     RETURN;
   END IF;
@@ -68,7 +69,9 @@ BEGIN
   END IF;
   INSERT INTO public.session_attendance_exclusions(group_id,session_date,student_id,excluded_by)
     VALUES(p_group_id,p_session_date,p_student_id,auth.uid())
-    ON CONFLICT (group_id,session_date,student_id) DO NOTHING;
+    ON CONFLICT (group_id,session_date,student_id) DO UPDATE
+    SET is_excluded=true,excluded_by=excluded.excluded_by,excluded_at=now()
+    WHERE NOT public.session_attendance_exclusions.is_excluded;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.set_session_attendance_exclusion(uuid,date,uuid,boolean,boolean) FROM PUBLIC, anon;
@@ -93,18 +96,16 @@ BEGIN
   END IF;
   PERFORM public.lock_attendance_roster(v_group,v_date);
   IF EXISTS (SELECT 1 FROM public.session_attendance_exclusions e WHERE
-    e.group_id=v_group AND e.session_date=v_date AND e.student_id=NEW.student_id) THEN
+    e.group_id=v_group AND e.session_date=v_date AND e.student_id=NEW.student_id AND e.is_excluded) THEN
     RAISE EXCEPTION 'STUDENT_NOT_REQUIRED_FOR_SESSION' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
 END;
 $$;
 REVOKE ALL ON FUNCTION public.guard_excluded_student_registration() FROM PUBLIC, anon, authenticated;
-DROP TRIGGER IF EXISTS guard_excluded_student_attendance ON public.attendance;
-CREATE TRIGGER guard_excluded_student_attendance BEFORE INSERT OR UPDATE OF student_id,session_id ON public.attendance
+CREATE OR REPLACE TRIGGER guard_excluded_student_attendance BEFORE INSERT OR UPDATE OF student_id,session_id ON public.attendance
 FOR EACH ROW EXECUTE FUNCTION public.guard_excluded_student_registration();
-DROP TRIGGER IF EXISTS guard_excluded_student_points ON public.pending_session_points;
-CREATE TRIGGER guard_excluded_student_points BEFORE INSERT OR UPDATE OF student_id,group_id,session_date,status ON public.pending_session_points
+CREATE OR REPLACE TRIGGER guard_excluded_student_points BEFORE INSERT OR UPDATE OF student_id,group_id,session_date,status ON public.pending_session_points
 FOR EACH ROW EXECUTE FUNCTION public.guard_excluded_student_registration();
 
 DO $patch$
@@ -117,7 +118,7 @@ BEGIN
     changed:=replace(def,'WHERE public.student_is_in_group(s.id,p_group_id,p_session_date)',
       'WHERE public.student_is_in_group(s.id,p_group_id,p_session_date)
         AND NOT EXISTS (SELECT 1 FROM public.session_attendance_exclusions e
-          WHERE e.group_id=p_group_id AND e.session_date=p_session_date AND e.student_id=s.id)');
+          WHERE e.group_id=p_group_id AND e.session_date=p_session_date AND e.student_id=s.id AND e.is_excluded)');
     IF def=changed THEN RAISE EXCEPTION 'board roster definition changed'; END IF;
     EXECUTE changed;
   END IF;
@@ -130,7 +131,7 @@ BEGIN
     changed:=replace(changed,'    ) ids;',
       '    ) ids
     WHERE NOT EXISTS (SELECT 1 FROM public.session_attendance_exclusions e
-      WHERE e.group_id=v_session.group_id AND e.session_date=v_session.session_date AND e.student_id=ids.student_id);');
+      WHERE e.group_id=v_session.group_id AND e.session_date=v_session.session_date AND e.student_id=ids.student_id AND e.is_excluded);');
     IF position('session_attendance_exclusions' in changed)=0 OR position('lock_attendance_roster' in changed)=0
     THEN RAISE EXCEPTION 'atomic roster definition changed'; END IF;
     EXECUTE changed;
