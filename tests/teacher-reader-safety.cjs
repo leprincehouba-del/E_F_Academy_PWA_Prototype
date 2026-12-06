@@ -78,7 +78,7 @@ assert.match(nativeBoard, /toolbarButton\("⇧ إخفاء الشريط"\)[\s\S]*
 assert.match(nativeBoard, /floatingPageButton = toolbarButton\("⌗ صفحة"\)[\s\S]*showGoToPageDialog/, "native board must keep direct page navigation visible outside the toolbar");
 assert.match(nativeBoard, /setTitle\("الانتقال إلى صفحة"\)[\s\S]*pdfView\.jumpTo\(requested - 1, true\)/, "native page dialog must validate and open the requested page");
 assert.match(nativeBoard, /putInt\("pdf_page_" \+ groupId, current\)/, "native board must remember the last page for each group");
-assert.match(nativeBuild, /versionCode 47; versionName "0\.47-group-memberships"/, "native screen APK version must be bumped");
+assert.match(nativeBuild, /versionCode 48; versionName "0\.48-attendance-exclusions"/, "native screen APK version must be bumped");
 
 const readerBody = readerAst.body[0].expression.callee.body.body;
 const functionSource = name => {
