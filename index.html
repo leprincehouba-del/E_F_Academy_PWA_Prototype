@@ -19,7 +19,7 @@
     .page { display: none; }
     .page.active-page { display: block; }
   </style>
-  <link rel="stylesheet" href="styles.css?v=teacher-reader-12-ink-scroll">
+  <link rel="stylesheet" href="styles.css?v=academy-chat-20261208">
   <title>Mr Mohamed Mahmoud</title>
 </head>
 <body>
@@ -51,6 +51,7 @@
 
   </div>
 
+  <button id="parentOpenMessages" type="button" class="ghost-btn">راسل الأكاديمية</button>
   <button
   id="parentEnableNotificationsBtn"
   type="button"
@@ -69,7 +70,7 @@
 
 </header>
 
-  <main class="parent-portal-main">
+  <main class="parent-portal-main" id="parentDashboardContent">
 
     <section
       id="parentChildSelectWrap"
@@ -275,6 +276,9 @@
     </section>
 
   </main>
+  <section id="parentMessages" class="parent-portal-main" aria-label="مراسلة الأكاديمية" hidden>
+    <button id="parentCloseMessages" type="button" class="secondary-btn">العودة لمتابعة الطالب</button>
+  </section>
 
   <dialog
     id="parentSessionDetailsDialog"
@@ -463,6 +467,7 @@
         <button data-page="students">👨‍🎓 الطلاب</button>
         <button data-page="payments">💳 المدفوعات</button>
         <button data-page="points">⭐ الـ Points</button>
+        <button data-page="academyInbox" hidden>💬 رسائل أولياء الأمور</button>
         <button data-page="homework">📚 الواجب</button>
         <button data-page="lessonContent">🔊 محتوى الحصة</button>
         <button data-page="teacherReader">🖍️ سبورة الشرح</button>
@@ -484,6 +489,7 @@
         <button id="installBtn" class="secondary-btn hidden">تثبيت التطبيق</button>
       </header>
 
+      <section id="academyInbox" class="page" aria-label="صندوق رسائل أولياء الأمور"></section>
       <section id="dashboard" class="page active-page">
         <div class="welcome-card">
           <div>
@@ -1617,9 +1623,43 @@
     </form>
   </dialog>
 
+  <template id="academyChatTemplate">
+    <div class="panel academy-chat-layout" data-chat="layout">
+      <div class="academy-chat-actions">
+        <button type="button" data-chat="back" class="secondary-btn" hidden>المحادثات</button>
+        <button type="button" data-chat="refresh" class="secondary-btn">تحديث</button>
+      </div>
+      <p class="academy-chat-status" data-chat="status" role="status"></p>
+      <div data-chat="inbox" hidden>
+        <h2>محادثات أولياء الأمور</h2>
+        <div data-chat="parents" class="academy-chat-parents"></div>
+      </div>
+      <article data-chat="thread">
+        <h2 data-chat="heading"></h2>
+        <button type="button" class="secondary-btn" data-chat="older" hidden>عرض رسائل أقدم</button>
+        <ol class="academy-chat-list" data-chat="list" aria-label="الرسائل"></ol>
+        <form data-chat="form" class="academy-chat-form">
+          <textarea data-chat="body" rows="2" maxlength="4000" placeholder="اكتب رسالة" aria-label="نص الرسالة" dir="auto"></textarea>
+          <div class="academy-chat-attachment" data-chat="attachment" hidden>
+            <span data-chat="attachmentName"></span>
+            <button type="button" class="secondary-btn" data-chat="remove">إزالة المرفق</button>
+          </div>
+          <div class="academy-chat-actions">
+            <label class="secondary-btn academy-chat-file">
+              إرفاق صورة أو ملف
+              <input data-chat="file" type="file" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf,audio/*">
+            </label>
+            <button type="button" class="secondary-btn" data-chat="voice">تسجيل صوت</button>
+            <button type="submit" class="primary-btn" data-chat="send">إرسال</button>
+          </div>
+        </form>
+      </article>
+    </div>
+  </template>
   <script src="supabase.js"></script>
-  <script src="app.js?v=attendance-exclusions-20261206" defer></script>
+  <script src="app.js?v=academy-chat-20261208" defer></script>
   <script src="teacher-reader.js?v=27-ink-scroll" defer></script>
+  <script src="academy-chat.js?v=1" defer></script>
   <dialog id="addGroupDialog">
   <form method="dialog" id="addGroupForm">
     <h3>إضافة مجموعة جديدة</h3>

@@ -456,6 +456,7 @@ function pageIsAvailable(page) {
 }
 
 function lockAdminWorkspace() {
+  window.academyChat?.reset();
   workspaceAccessReady = false;
   managerAllowedPages.clear();
   attendanceAccountEditAllowed = false;
@@ -2347,6 +2348,7 @@ async function openAdminWorkspace(profile, userId, authAttempt) {
     if (permissions.schedule_view === true) managerAllowedPages.add("schedule");
     if (managerHomeworkAllowed) managerAllowedPages.add("homework");
     if (managerLessonContentAllowed) managerAllowedPages.add("lessonContent");
+    if (permissions.attendance_edit === true || permissions.points_edit === true) managerAllowedPages.add("academyInbox");
   }
 
   workspaceAccessReady = true;
@@ -4977,6 +4979,9 @@ function navigate(page, options = {}){
     saveWorkspaceDraftNow();
   }
 
+  if (page !== "academyInbox" && $("academyInbox")?.classList.contains("active-page")) {
+    window.academyChat?.reset();
+  }
   document.querySelectorAll(".page").forEach(p=>p.classList.remove("active-page"));
   document.querySelectorAll("#navMenu button").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
   $(page).classList.add("active-page");
@@ -4986,6 +4991,8 @@ function navigate(page, options = {}){
   }
   document.querySelector(".sidebar").classList.remove("open");
   renderAll();
+
+  if (page === "academyInbox") window.academyChat?.openInbox();
 
   if (!skipPageLoad && page === "attendance") {
     loadAttendance();
