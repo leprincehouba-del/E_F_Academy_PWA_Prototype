@@ -2565,6 +2565,10 @@ dialog form{padding:22px}
   background-size: 28px 48px;
   touch-action: none;
   overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+.teacher-reader-viewport.reader-ink-mode {
+  overflow: hidden;
 }
 .teacher-reader-pages {
   width: max-content;

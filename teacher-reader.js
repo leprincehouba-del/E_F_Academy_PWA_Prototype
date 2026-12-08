@@ -841,12 +841,15 @@
     };
     canvas.addEventListener("pointerdown", event => {
       if (state.mode === "hand") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (state.isDrawing || (event.pointerType === "mouse" && event.button !== 0)) return;
       if (!info.strokesLoaded) {
         ensureStrokes(info);
         showToast("لحظة واحدة لتجهيز الكتابة على هذه الصفحة");
         return;
       }
-      event.preventDefault(); setCurrentPage(info.number); resizeInk(info, true); pausePdfForInk();
+      setCurrentPage(info.number); resizeInk(info, true); pausePdfForInk();
       canvas.setPointerCapture?.(event.pointerId);
       const rect = canvas.getBoundingClientRect();
       const point = pointerPoint(event, info, rect);
@@ -1249,7 +1252,14 @@
   }
 
   function setMode(mode) {
+    const viewport = el("teacherReaderViewport");
+    if (mode !== state.mode) state.cancelHandGesture?.();
     state.mode = mode;
+    viewport?.classList.toggle("reader-ink-mode", mode !== "hand");
+    if (viewport && mode !== "hand") {
+      // Stop an in-progress scroll before accepting the next stroke.
+      viewport.scrollTo({ left: viewport.scrollLeft, top: viewport.scrollTop, behavior: "instant" });
+    }
     document.querySelectorAll("[data-reader-mode]").forEach(button => button.classList.toggle("active", button.dataset.readerMode === mode));
     state.pages.forEach(info => {
       info.ink.style.pointerEvents = mode === "hand" ? "none" : "auto";
@@ -1301,6 +1311,21 @@
     const viewport = el("teacherReaderViewport");
     const pointers = new Map();
     let pan = null, pinch = null, zoomFrame = 0, pendingZoom = 1, zoomFocus = null;
+    state.cancelHandGesture = () => {
+      if (zoomFrame) cancelAnimationFrame(zoomFrame);
+      zoomFrame = 0;
+      const captured = [...pointers.keys()];
+      pointers.clear();
+      pan = pinch = null;
+      for (const pointerId of captured) {
+        if (viewport.hasPointerCapture?.(pointerId)) viewport.releasePointerCapture(pointerId);
+      }
+    };
+    const stopInkScroll = event => {
+      if (state.mode !== "hand" && event.cancelable) event.preventDefault();
+    };
+    viewport.addEventListener("wheel", stopInkScroll, { passive: false });
+    viewport.addEventListener("touchmove", stopInkScroll, { passive: false });
     const distance = values => Math.hypot(values[1].x - values[0].x, values[1].y - values[0].y);
     viewport.addEventListener("pointerdown", event => {
       if (state.mode !== "hand") return;
@@ -1327,6 +1352,7 @@
       }
     }, { passive: false });
     const finish = event => {
+      if (!pointers.has(event.pointerId)) return;
       if (zoomFrame) {
         cancelAnimationFrame(zoomFrame); zoomFrame = 0;
         setZoom(pendingZoom, true, zoomFocus);
