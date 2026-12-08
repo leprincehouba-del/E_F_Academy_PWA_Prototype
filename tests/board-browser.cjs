@@ -221,14 +221,33 @@ export function getDocument(){
     const rect = await ink.boundingBox();
     const vr = await page.locator("#teacherReaderViewport").boundingBox();
     const x = Math.max(rect.x + 30, vr.x + 30), y = Math.max(rect.y + 100, vr.y + 100);
+    const scrollPosition = () => page.locator("#teacherReaderViewport").evaluate(view => [view.scrollLeft, view.scrollTop]);
+    const inkPosition = await scrollPosition();
     await page.mouse.move(x, y); await page.mouse.down();
-    await page.mouse.move(x + 100, y + 30, {steps:15}); await page.mouse.up();
+    await page.mouse.move(x + 100, y + 30, {steps:15});
+    await page.mouse.wheel(30, 100);
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await scrollPosition(), inkPosition, "a wheel gesture during writing must not move the book");
     assert.ok(await ink.evaluate(canvas => canvas.width > 1 && canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>0)), "screen pen writes real persistent ink");
     await page.locator('[data-reader-mode="eraser"]').click();
-    await page.mouse.move(x, y); await page.mouse.down();
-    await page.mouse.move(x + 100, y + 30, {steps:15}); await page.mouse.up();
+    const touch = await page.context().newCDPSession(page);
+    const sendTouch = (type, points) => touch.send("Input.dispatchTouchEvent", {type, touchPoints:points});
+    await sendTouch("touchStart", [{ x, y }]);
+    for (let step = 1; step <= 15; step++) {
+      await sendTouch("touchMove", [{ x:x+100*step/15, y:y+30*step/15 }]);
+    }
+    await page.mouse.wheel(0, 100);
+    await sendTouch("touchEnd", []);
+    await touch.detach();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await scrollPosition(), inkPosition, "touch erasing and wheel input must leave both scroll axes fixed");
     assert.equal(await ink.evaluate(canvas => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>0)), false, "screen eraser removes the drawn stroke");
     await page.locator('[data-reader-mode="hand"]').click();
+    await page.mouse.move(x, y);
+    const handPosition = await scrollPosition();
+    await page.mouse.wheel(0, 125);
+    await page.waitForFunction(top => document.getElementById("teacherReaderViewport").scrollTop > top, handPosition[1]);
     await page.evaluate(() => { window.hangingPdfPage = 167; });
     await page.locator("#teacherReaderScreenPageNumber").fill("167");
     await page.locator("#teacherReaderScreenGoPage").click();
