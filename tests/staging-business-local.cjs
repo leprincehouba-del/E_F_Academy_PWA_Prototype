@@ -44,5 +44,8 @@ const {PGlite}=require('@electric-sql/pglite'),fs=require('node:fs');
  await db.exec(fs.readFileSync("supabase/migrations/20261208101500_academy_parent_chat.sql","utf8"));
  await db.exec(fs.readFileSync("tests/staging-academy-chat.sql","utf8"));
  console.log("PASS: private parent chats, employee replies, draft-only media, and idempotent message delivery.");
+ await db.exec(fs.readFileSync("supabase/migrations/20261210171500_attendance_followup_package_status.sql","utf8"));
+ await db.exec(fs.readFileSync("tests/staging-attendance-followup.sql","utf8"));
+ console.log("PASS: historical attendance followup and depleted package visibility.");
  await db.close();
 })().catch(e=>{console.error(e);process.exit(1)});

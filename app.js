@@ -839,6 +839,7 @@ function applyPackageBalances(targetStudents, balances) {
       balance?.first_valid_date || "";
     student.packageFirstPurchasedAt =
       balance?.first_purchased_at || "";
+    student.packageWasDepleted = balance?.has_depleted_package === true;
   });
 }
 
@@ -5196,6 +5197,7 @@ async function refreshStudentSnapshotLive(options = {}) {
         dueSessions: Number(student.due_sessions_count || 0),
         dueAmount: Number(student.due_amount || 0),
         packageSessions: Number(previous?.packageSessions || 0),
+        packageWasDepleted: previous?.packageWasDepleted === true,
         packageFirstValidDate: previous?.packageFirstValidDate || "",
         packageFirstPurchasedAt: previous?.packageFirstPurchasedAt || "",
         present: Number(previous?.present || 0),
@@ -6749,6 +6751,8 @@ function attendancePaymentControlMarkup(
 
   return `
     <div class="attendance-standard-payment">
+      ${!billing && student.packageWasDepleted && Number(student.packageSessions || 0) === 0
+        ? "<small>رصيد الباقة السابقة خلص</small>" : ""}
       <select class="payment-status">
         <option value="paid">دفع الآن</option>
         <option value="due">إضافة للحساب</option>
@@ -6795,12 +6799,14 @@ function refreshAttendanceRowPackageState(studentId) {
     `#attendanceBody tr[data-id="${studentId}"]`
   );
   const sessionDate = $("sessionDate")?.value || "";
+  const group = groupById($("groupSelect")?.value || "");
   const existingPaymentStatus =
     row?.dataset.existingPaymentStatus || "";
 
   if (
     !student ||
     !row ||
+    ["separate", "free"].includes(group?.oneOffBilling) ||
     ["paid", "free"].includes(existingPaymentStatus) ||
     !studentPackageEligibleForDate(student, sessionDate)
   ) {
@@ -6814,7 +6820,7 @@ function refreshAttendanceRowPackageState(studentId) {
     paymentCell.innerHTML = attendancePaymentControlMarkup(
       student,
       null,
-      sessionDate
+      sessionDate, group?.oneOffBilling
     );
   }
 }
@@ -6875,6 +6881,48 @@ async function changeAttendanceExclusion(select, supabase, group, date) {
   }
 }
 
+let attendanceFollowupRequest = 0;
+
+async function loadAttendanceFollowup(supabase) {
+  const panel = $("attendanceFollowup");
+  if (!panel || !$("attendance")?.classList.contains("active-page")) return;
+  const request = ++attendanceFollowupRequest;
+  const userId = currentAuthenticatedUserId;
+  const current = () => request === attendanceFollowupRequest && userId === currentAuthenticatedUserId;
+  try {
+    const { data, error } = await supabase.rpc("get_attendance_sessions_to_finish");
+    if (error) throw error;
+    if (!current()) return;
+    const rows = (data || []).flatMap(item => {
+      const group = groups.find(candidate => candidate.dbId === item.group_id);
+      return group ? [{group, date: item.session_date, count: item.students_with_points}] : [];
+    });
+    const list = $("attendanceFollowupList");
+    list.replaceChildren();
+    for (const row of rows) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary-btn";
+      button.textContent = `${row.group.name} · ${row.date} · ${row.count} طالب له نقاط`;
+      button.addEventListener("click", () => {
+        if (attendanceCloseInProgress || attendanceExclusionSaving) {
+          showToast("انتظر اكتمال حفظ التعديلات الحالية");
+          return;
+        }
+        saveWorkspaceDraftNow();
+        $("groupSelect").value = row.group.id;
+        $("sessionDate").value = row.date;
+        void loadAttendance();
+      });
+      list.append(button);
+    }
+    $("attendanceFollowupTitle").textContent = `حصص فيها نقاط ولسه ما اتقفلتش (${rows.length})`;
+    panel.hidden = !rows.length;
+  } catch {
+    if (current()) panel.hidden = true;
+  }
+}
+
 async function loadAttendance(){
   const loadVersion = ++attendanceLoadVersion;
   const groupId = $("groupSelect")?.value || "";
@@ -6893,6 +6941,7 @@ async function loadAttendance(){
 
   const supabase = await getSupabase();
   if (!isCurrentAttendanceLoad()) return;
+  void loadAttendanceFollowup(supabase);
 
 const isOwner = currentAppRole === "owner";
 
