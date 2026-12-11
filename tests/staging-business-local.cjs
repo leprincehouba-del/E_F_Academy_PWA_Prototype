@@ -42,6 +42,7 @@ const {PGlite}=require('@electric-sql/pglite'),fs=require('node:fs');
   GRANT USAGE ON SCHEMA storage TO authenticated;
   GRANT SELECT,INSERT ON storage.objects TO authenticated;`);
  await db.exec(fs.readFileSync("supabase/migrations/20261208101500_academy_parent_chat.sql","utf8"));
+ await db.exec(fs.readFileSync("supabase/migrations/20261212001500_parent_chat_account_identity.sql","utf8"));
  await db.exec(fs.readFileSync("tests/staging-academy-chat.sql","utf8"));
  console.log("PASS: private parent chats, employee replies, draft-only media, and idempotent message delivery.");
  await db.exec(fs.readFileSync("supabase/migrations/20261210171500_attendance_followup_package_status.sql","utf8"));
