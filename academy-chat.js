@@ -411,8 +411,12 @@
   function showParentChat(show) {
     document.getElementById("parentDashboardContent").hidden = show;
     parentPage.hidden = !show;
-    if (show) open(parentUI);
-    else if (active?.ui === parentUI) reset();
+    if (show) {
+      window.keepAcademyBackInside?.();
+      open(parentUI);
+    } else if (active?.ui === parentUI) {
+      reset();
+    }
   }
 
   document.getElementById("parentOpenMessages").addEventListener("click", () => showParentChat(true));

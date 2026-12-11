@@ -1242,6 +1242,7 @@ function openParentSessionDetails(sessionDate, sessionId = "") {
   renderParentSessionDetails();
 
   if (!dialog.open) dialog.showModal();
+  keepAcademyBackInside();
 
   loadParentHomework(child.id);
   loadParentLessonContent(child.id);
@@ -2353,7 +2354,7 @@ async function openAdminWorkspace(profile, userId, authAttempt) {
   }
 
   workspaceAccessReady = true;
-  const fallbackPage = isOwner ? "dashboard" : managerAllowedPages.values().next().value;
+  const fallbackPage = workspaceHomePage();
   if (!pageIsAvailable(fallbackPage)) throw new Error("الحساب لا يملك صلاحية فتح أي صفحة");
   document.querySelectorAll("#navMenu [data-page]").forEach(button => {
     button.hidden = !pageIsAvailable(button.dataset.page);
@@ -4969,6 +4970,35 @@ async function hideLessonContent(contentId) {
 }
 
 
+function workspaceHomePage() {
+  if (currentAppRole === "owner") return "dashboard";
+  if (currentAppRole === "manager") return managerAllowedPages.values().next().value;
+}
+
+function keepAcademyBackInside() {
+  if (window.history.state?.academyBack === true) return;
+  // Reuse one entry across inner pages so Back returns straight to the home view.
+  window.history.pushState({ ...window.history.state, academyBack: true }, "");
+}
+
+window.addEventListener("popstate", event => {
+  if (event.state?.academyBack === true) return;
+
+  if (currentAppRole === "parent" && !$("parentPortal").classList.contains("hidden")) {
+    if ($("parentSessionDetailsDialog")?.open) {
+      closeParentSessionDetails();
+    } else if ($("parentMessages")?.hidden === false) {
+      window.academyChat?.reset();
+    }
+    return;
+  }
+
+  const home = workspaceHomePage();
+  if (!pageIsAvailable(home) || $("appShell").classList.contains("hidden")) return;
+  if (activeWorkspacePageId() !== home) navigate(home);
+  document.querySelector(".sidebar").classList.add("open");
+});
+
 function navigate(page, options = {}){
   if (!pageIsAvailable(page)) return;
   const {
@@ -4986,6 +5016,8 @@ function navigate(page, options = {}){
   document.querySelectorAll(".page").forEach(p=>p.classList.remove("active-page"));
   document.querySelectorAll("#navMenu button").forEach(b=>b.classList.toggle("active",b.dataset.page===page));
   $(page).classList.add("active-page");
+  const home = workspaceHomePage();
+  if (home && page !== home) keepAcademyBackInside();
   const pageButton = document.querySelector(`#navMenu button[data-page="${page}"]`);
   if (pageButton) {
     $("pageTitle").textContent = pageButton.textContent.replace(/^[^\s]+\s/,"");
@@ -11759,7 +11791,7 @@ async function openMilestoneFromNotification() {
     if (handled && window.location.href === original.href) {
       original.searchParams.delete("milestone");
       original.searchParams.delete("student_id");
-      window.history.replaceState(null, "", original.pathname + original.search + original.hash);
+      window.history.replaceState(window.history.state, "", original.pathname + original.search + original.hash);
       const child = parentDashboardData.children?.find(c => String(c.id) === studentId);
       if (child) {
         if ($("parentChildSelect")) $("parentChildSelect").value = studentId;

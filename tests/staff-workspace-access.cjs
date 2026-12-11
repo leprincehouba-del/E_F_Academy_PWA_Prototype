@@ -4,6 +4,7 @@ const { JSDOM, VirtualConsole } = require("jsdom");
 
 const markup = fs.readFileSync("index.html", "utf8");
 const source = fs.readFileSync("app.js", "utf8");
+const chatSource = fs.readFileSync("academy-chat.js", "utf8");
 const attendancePermissions = { attendance_view: true, attendance_edit: true, schedule_view: true };
 const pointsPermissions = { points_view: true, points_edit: true, schedule_view: true };
 const staffDenied = ["dashboard", "payments", "settings", "teacherReader", "parent"];
@@ -59,6 +60,7 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
   window.localStorage.setItem("ef_payments", JSON.stringify([{ studentId: "old-owner", amount: 98765 }]));
   window.localStorage.setItem("ef_workspace:1:test-user:" + role, JSON.stringify({ version: 1, activePage: savedPage }));
   window.eval(source);
+  window.eval(chatSource);
   const el = id => window.document.getElementById(id);
   if (!restore) {
     await tick();
@@ -79,6 +81,21 @@ async function waitFor(test, message) {
     await tick();
   }
   assert.fail(message);
+}
+
+async function mobileBack(app) {
+  const { window } = app;
+  assert.equal(window.history.state?.academyBack, true);
+  const popped = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error("Back did not reach the app")), 2000);
+    window.addEventListener("popstate", () => {
+      clearTimeout(timeout);
+      resolve();
+    }, { once: true });
+  });
+  window.history.back();
+  await popped;
+  assert.equal(window.history.state?.academyBack, undefined);
 }
 
 (async () => {
@@ -102,6 +119,15 @@ async function waitFor(test, message) {
     staff.window.navigate(page);
     assert.equal(staff.page(), "attendance");
   }
+  const historyLength = staff.window.history.length;
+  staff.window.navigate("schedule");
+  assert.equal(staff.page(), "schedule");
+  staff.window.navigate("homework");
+  assert.equal(staff.page(), "homework");
+  assert.equal(staff.window.history.length, historyLength + 1);
+  await mobileBack(staff);
+  assert.equal(staff.page(), "attendance");
+  assert.ok(staff.window.document.querySelector(".sidebar.open"));
   assert.equal(staff.el("paymentLog").textContent, "");
   assert.ok(!staff.calls.includes("get_owner_daily_payment_report_v2"));
   staff.close();
@@ -121,6 +147,11 @@ async function waitFor(test, message) {
   points.window.navigate("attendance");
   assert.equal(points.page(), "points");
   assert.ok(points.el("managerPointsWorkspace"));
+  points.window.navigate("schedule");
+  assert.equal(points.page(), "schedule");
+  await mobileBack(points);
+  assert.equal(points.page(), "points");
+  assert.ok(points.window.document.querySelector(".sidebar.open"));
   points.close();
 
   const stalled = await openApp({ permissionReply: new Promise(() => {}), restore: false, fastDeadline: true });
@@ -151,9 +182,23 @@ async function waitFor(test, message) {
   assert.equal(owner.page(), "payments");
   assert.ok(owner.calls.includes("get_owner_daily_payment_report_v2"));
   assert.ok(!owner.el("paymentLog").textContent.includes("98765"));
+  await mobileBack(owner);
+  assert.equal(owner.page(), "dashboard");
+  assert.ok(owner.window.document.querySelector(".sidebar.open"));
   await owner.window.logout();
   assert.equal(owner.el("paymentLog").textContent, "");
   assert.equal(owner.hidden(), true);
   owner.close();
+
+  const parent = await openApp({ role: "parent" });
+  await waitFor(() => !parent.el("parentPortal").classList.contains("hidden"), "parent portal did not open");
+  parent.el("parentOpenMessages").click();
+  assert.equal(parent.el("parentMessages").hidden, false);
+  await mobileBack(parent);
+  assert.equal(parent.el("parentMessages").hidden, true);
+  assert.equal(parent.el("parentDashboardContent").hidden, false);
+  assert.equal(parent.el("parentPortal").classList.contains("hidden"), false);
+  assert.equal(parent.hidden(), true);
+  parent.close();
   console.log("PASS: failed or slow permission loading, stale admin navigation, shared receipt cache, staff attendance and Walaa points, owner reports and logout.");
 })().catch(error => { console.error(error); process.exit(1); });
