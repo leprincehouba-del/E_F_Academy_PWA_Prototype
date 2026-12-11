@@ -2803,7 +2803,10 @@ body.screen-board-account .teacher-reader-screen-page-jump input {
   border-radius: 12px;
   padding: 12px;
 }
-.academy-chat-conversation span { grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.academy-chat-identity { color: #415b52; font-size: .9rem; overflow-wrap: anywhere; }
+.academy-chat-identity:empty { display: none; }
+.academy-chat-conversation .academy-chat-identity { grid-column: 1 / -1; grid-row: 2; }
+.academy-chat-conversation span { grid-column: 1 / -1; grid-row: 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .academy-chat-conversation small { grid-column: 2; grid-row: 1; }
 .academy-chat-list {
   list-style: none;

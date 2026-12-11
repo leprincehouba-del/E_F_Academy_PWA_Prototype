@@ -16,8 +16,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
     rpc: async (name, args) => {
       calls.push({ name, args });
       if (name === "academy_chat_history") return { data: [...history].reverse() };
-      if (name === "academy_chat_inbox") return { data: [{
-        parent_id:"parent-one", parent_name:"ولي أمر تجريبي", last_sent_at:new Date().toISOString(), last_body:"رسالة"
+      if (name === "academy_chat_inbox_identity") return { data: [{
+        parent_id:"parent-one", parent_name:"ولي أمر تجريبي", phone_ending:"1234", students:[{name:"طالب تجريبي",group:"رابعة"}], last_sent_at:new Date().toISOString(), last_body:"رسالة"
       }] };
       if (name === "academy_chat_prepare") {
         prepared.set(args.p_id,args);
@@ -98,7 +98,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   staff.classList.add("active-page");
   window.academyChat.openInbox();
   await tick();
+  assert.match(field(staff,"parents").textContent,/ولي أمر تجريبي.*طالب تجريبي.*رابعة.*1234/);
   field(staff,"parents").querySelector("button").click();
+  assert.match(field(staff,"identity").textContent,/طالب تجريبي.*1234/);
   await tick();
   field(staff,"body").value = "رد الموظف";
   await send(staff);

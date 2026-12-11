@@ -122,9 +122,19 @@
     ui.thread.hidden = !model.parent;
     ui.inbox.hidden = !ui.staff || Boolean(model.parent);
     ui.back.hidden = !ui.staff;
-    ui.heading.textContent = conversation?.parent_name || "رسائل الأكاديمية";
+    ui.heading.textContent = ui.staff ? conversation?.parent_name || "ولي أمر" : "رسائل الأكاديمية";
+    ui.identity.textContent = ui.staff && conversation ? accountIdentity(conversation) : "";
     if (model.parent) void refreshHistory(model);
     if (ui.staff && !model.parent) void refreshInbox(model);
+  }
+
+  function accountIdentity(conversation) {
+    const students = (conversation.students || []).map(student =>
+      student.group ? `${student.name} (${student.group})` : student.name);
+    return [
+      students.length ? students.join("، ") : "",
+      conversation.phone_ending ? `الهاتف ينتهي بـ ${conversation.phone_ending}` : ""
+    ].filter(Boolean).join(" · ");
   }
 
   async function refreshInbox(model) {
@@ -132,7 +142,7 @@
     model.inboxLoading = true;
     try {
       const db = await getSupabase();
-      const { data, error } = await db.rpc("academy_chat_inbox");
+      const { data, error } = await db.rpc("academy_chat_inbox_identity");
       if (error) throw error;
       if (!visible(model) || model.parent) return;
       const rows = data || [];
@@ -143,7 +153,8 @@
       model.ui.parents.replaceChildren(...rows.map(conversation => {
         const button = make("button", "", "academy-chat-conversation");
         button.type = "button";
-        button.append(make("strong", conversation.parent_name),
+        button.append(make("strong", conversation.parent_name || "ولي أمر"),
+          make("div", accountIdentity(conversation), "academy-chat-identity"),
           make("span", conversation.last_body || kindLabels[conversation.last_kind] || ""),
           make("small", dateFormat.format(new Date(conversation.last_sent_at))));
         button.addEventListener("click", () => { if (active === model) selectThread(model, conversation); });
