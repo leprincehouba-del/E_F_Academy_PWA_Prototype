@@ -28,9 +28,25 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
     if (table === "user_profiles") return { data: { role, is_active: true, full_name: "Test Account" } };
     if (table === "manager_permissions") return permissionReply;
     if (table === "student_milestone_rewards" && holdAwards) return new Promise(() => {});
-    if (table === "payments") return { data: [{
-      student_id: "test-student", amount: 25, paid_at: "2026-11-27T08:00:00Z", payment_method: "cash"
-    }] };
+    if (role === "owner" && table === "groups") return { data: [
+      { id: "group-a", code: "G-A", name: "مجموعة أ", stage: "primary", grade: "3" },
+      { id: "group-b", code: "G-B", name: "مجموعة ب", stage: "primary", grade: "3" }
+    ] };
+    if (role === "owner" && table === "students") return { data: [
+      { id: "test-student", full_name: "الطالب الأول", group_id: "group-a", groups: { code: "G-A" }, due_amount: 12 },
+      { id: "other-student", full_name: "الطالب الثاني", group_id: "group-b", groups: { code: "G-B" }, due_amount: 5 }
+    ] };
+    if (table === "sessions") return { data: [
+      { id: "session-b", group_id: "group-b", group: { name: "مجموعة ب" } }
+    ] };
+    if (table === "attendance") return { data: [
+      { student_id: "test-student", session_id: "session-b", payment_status: "due", charge_amount: 10 }
+    ] };
+    if (table === "payments") return { data: [
+      { student_id: "test-student", amount: 25, paid_at: "2026-11-27T08:00:00Z", payment_method: "cash" },
+      { student_id: "test-student", amount: 40, paid_at: "2026-11-27T09:00:00Z", payment_method: "cash",
+        attendance: { session: { group_id: "group-b", group: { name: "مجموعة ب" } } } }
+    ] };
     return { data: [] };
   };
   const client = {
@@ -54,7 +70,13 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
       } });
       return query;
     },
-    rpc: async name => { calls.push(name); return { data: [] }; }
+    rpc: async name => {
+      calls.push(name);
+      if (name === "get_owner_daily_payment_report_v2") {
+        return { data: { paid_total: 65, deferred_total: 10 } };
+      }
+      return { data: [] };
+    }
   };
   window.supabase = { createClient: () => client };
   window.localStorage.setItem("ef_payments", JSON.stringify([{ studentId: "old-owner", amount: 98765 }]));
@@ -182,6 +204,19 @@ async function mobileBack(app) {
   assert.equal(owner.page(), "payments");
   assert.ok(owner.calls.includes("get_owner_daily_payment_report_v2"));
   assert.ok(!owner.el("paymentLog").textContent.includes("98765"));
+  await waitFor(() => owner.el("dailyDeferredDetails").textContent.includes("10.00"), "payment details did not load");
+  const reportGroups = id => [...owner.el(id).querySelectorAll("section")].map(section => [
+    section.querySelector("strong").textContent,
+    section.querySelector(".daily-report-grade-head span").textContent
+  ]);
+  assert.deepEqual(reportGroups("dailyPaidDetails"), [
+    ["مجموعة أ", "25.00 جنيه"], ["مجموعة ب", "40.00 جنيه"]
+  ]);
+  assert.equal(owner.el("dailyPaidTotal").textContent, "65.00 جنيه");
+  assert.deepEqual(reportGroups("dailyDeferredDetails"), [["مجموعة ب", "10.00 جنيه"]]);
+  assert.deepEqual(reportGroups("currentArrearsDetails"), [
+    ["مجموعة أ", "12.00 جنيه"], ["مجموعة ب", "5.00 جنيه"]
+  ]);
   await mobileBack(owner);
   assert.equal(owner.page(), "dashboard");
   assert.ok(owner.window.document.querySelector(".sidebar.open"));
