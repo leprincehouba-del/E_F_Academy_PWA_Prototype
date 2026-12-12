@@ -1,11 +1,11 @@
-const CACHE = "ef-academy-v98-mobile-back";
+const CACHE = "ef-academy-v99-payment-groups";
 // Keep versioned shell assets identical to index.html. This guarantees that an
 // offline first render can satisfy the exact requests, including their query.
 const ASSETS = [
   "./",
   "index.html",
   "styles.css?v=chat-identity-20261212",
-  "app.js?v=mobile-back-20261212",
+  "app.js?v=payment-groups-20261212",
   "teacher-reader.js?v=27-ink-scroll",
   "academy-chat.js?v=3",
   "supabase.js",

@@ -5106,7 +5106,7 @@ async function loadStudentsFromSupabase(startupAttempt) {
       group_id, school_grade,
       student_group_memberships(group_id,starts_on,ends_on),
       groups!students_group_id_fkey (
-        code
+        code, name
       )
     `)
     .eq("is_active", true)
@@ -5122,7 +5122,9 @@ async function loadStudentsFromSupabase(startupAttempt) {
     id: student.id,
     name: student.full_name,
     createdAt: student.created_at,
-   group: student.groups?.code || "",
+    group: student.groups?.code || "",
+    groupId: student.group_id,
+    groupName: student.groups?.name,
     schoolGrade: student.school_grade || "",
     memberships: student.student_group_memberships || [],
     school: student.school_name || "غير محدد",
@@ -5186,7 +5188,7 @@ async function refreshStudentSnapshotLive(options = {}) {
         due_amount,
         group_id, school_grade,
         student_group_memberships(group_id,starts_on,ends_on),
-        groups!students_group_id_fkey (code)
+        groups!students_group_id_fkey (code, name)
       `)
       .eq("is_active", true)
       .order("created_at", { ascending: true });
@@ -5201,6 +5203,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         String(student.id),
         student.name,
         student.group,
+        student.groupId,
+        student.groupName,
         student.schoolGrade || "",
         student.memberships || [],
         student.school,
@@ -5219,6 +5223,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         name: student.full_name,
         createdAt: student.created_at,
         group: student.groups?.code || "",
+        groupId: student.group_id,
+        groupName: student.groups?.name,
         schoolGrade: student.school_grade || "",
         memberships: student.student_group_memberships || [],
         school: student.school_name || "غير محدد",
@@ -5243,6 +5249,8 @@ async function refreshStudentSnapshotLive(options = {}) {
         String(student.id),
         student.name,
         student.group,
+        student.groupId,
+        student.groupName,
         student.schoolGrade || "",
         student.memberships || [],
         student.school,
@@ -8979,22 +8987,19 @@ function dailyReportStudentById(studentId) {
   ) || archivedDailyReportStudents.get(String(studentId));
 }
 
-function dailyReportGroupByDatabaseId(groupId) {
-  return groups.find(
-    group => String(group.dbId) === String(groupId)
-  );
-}
+function dailyReportItemGroup(student, session) {
+  if (session?.group_id) {
+    const group = groups.find(group => String(group.dbId) === String(session.group_id));
+    return {
+      groupKey: session.group_id,
+      groupName: session.group?.name || group?.name || "مجموعة غير محددة"
+    };
+  }
 
-function dailyReportItemGroup(student, sessionGroup) {
-  const group = sessionGroup || groupById(student?.group);
-
+  const group = groupById(student?.group);
   return {
-    gradeKey: group?.grade || group?.id || "unknown",
-    gradeName:
-      group?.grade
-        ? scheduleGradeName(group.grade)
-        : group?.name || "صف غير محدد",
-    groupName: group?.name || "مجموعة غير محددة"
+    groupKey: student?.groupId || group?.dbId || student?.group || "",
+    groupName: group?.name || student?.groupName || "مجموعة غير محددة"
   };
 }
 
@@ -9016,11 +9021,11 @@ function renderDailyAmountDetails(
   const groupedItems = new Map();
 
   items.forEach(item => {
-    const groupKey = item.gradeKey || "unknown";
+    const groupKey = item.groupKey;
 
     if (!groupedItems.has(groupKey)) {
       groupedItems.set(groupKey, {
-        title: item.gradeName || "صف غير محدد",
+        title: item.groupName,
         items: []
       });
     }
@@ -9048,12 +9053,7 @@ function renderDailyAmountDetails(
                 <div class="daily-report-row">
                   <div class="daily-report-student">
                     <strong>${escapeHtml(item.studentName)}</strong>
-                    <small>
-                      ${escapeHtml(item.groupName)}
-                      ${item.note
-                        ? ` — ${escapeHtml(item.note)}`
-                        : ""}
-                    </small>
+                    ${item.note ? `<small>${escapeHtml(item.note)}</small>` : ""}
                   </div>
 
                   <strong class="daily-report-amount">
@@ -9157,11 +9157,15 @@ async function loadDailyPaymentSummary() {
       ),
       supabase
         .from("sessions")
-        .select("id, group_id")
+        .select("id, group_id, group:groups!sessions_group_id_fkey(name)")
         .eq("session_date", reportDate),
       supabase
         .from("payments")
-        .select("student_id, amount, payment_method, paid_at, payment_source, package_sessions")
+        .select(
+          "student_id, amount, payment_method, paid_at, payment_source, package_sessions, " +
+          "attendance:attendance!payments_attendance_id_fkey(" +
+            "session:sessions!attendance_session_id_fkey(group_id, group:groups!sessions_group_id_fkey(name)))"
+        )
         .gte("paid_at", dayStart.toISOString())
         .lt("paid_at", dayEnd.toISOString())
         .order("paid_at", { ascending: true })
@@ -9186,7 +9190,7 @@ async function loadDailyPaymentSummary() {
     if (archivedIds.length) {
       const { data: archivedRows, error: archivedError } = await supabase
         .from("students")
-        .select("id, full_name, group_id, groups!students_group_id_fkey(code)")
+        .select("id, full_name, group_id, groups!students_group_id_fkey(code, name)")
         .in("id", archivedIds);
       if (!reportIsCurrent()) return;
       if (archivedError) {
@@ -9196,7 +9200,9 @@ async function loadDailyPaymentSummary() {
           archivedDailyReportStudents.set(String(row.id), {
             id: row.id,
             name: row.full_name,
-            group: row.groups?.code || ""
+            group: row.groups?.code || "",
+            groupId: row.group_id,
+            groupName: row.groups?.name
           });
         });
       }
@@ -9274,7 +9280,7 @@ async function loadDailyPaymentSummary() {
           const student =
             dailyReportStudentById(payment.student_id);
           const groupInfo =
-            dailyReportItemGroup(student);
+            dailyReportItemGroup(student, payment.attendance?.session);
 
           return {
             studentName: student?.name || "طالب غير ظاهر",
@@ -9353,15 +9359,7 @@ async function loadDailyPaymentSummary() {
           dailyReportStudentById(row.student_id);
         const session =
           sessionById.get(String(row.session_id));
-        const sessionGroup =
-          dailyReportGroupByDatabaseId(
-            session?.group_id
-          );
-        const groupInfo =
-          dailyReportItemGroup(
-            student,
-            sessionGroup
-          );
+        const groupInfo = dailyReportItemGroup(student, session);
 
         return {
           studentName: student?.name || "طالب غير ظاهر",
@@ -9426,15 +9424,7 @@ async function loadDailyPaymentSummary() {
           dailyReportStudentById(row.student_id);
         const session =
           sessionById.get(String(row.session_id));
-        const sessionGroup =
-          dailyReportGroupByDatabaseId(
-            session?.group_id
-          );
-        const groupInfo =
-          dailyReportItemGroup(
-            student,
-            sessionGroup
-          );
+        const groupInfo = dailyReportItemGroup(student, session);
         const dueAmount = Math.max(
           Number(row.charge_amount || 0) -
             Number(row.paid_amount || 0),
