@@ -472,7 +472,7 @@ function lockAdminWorkspace() {
     button.classList.remove("active");
   });
   for (const id of ["paymentLog", "dailyPaidTotal", "dailyDeferredTotal", "dailyFreeCount", "dailyPaidDetails",
-    "dailyDeferredDetails", "dailyFreeStudents", "currentArrearsTotal", "currentArrearsStudentsCount",
+    "dailyOtherPaidDetails", "dailyDeferredDetails", "dailyFreeStudents", "currentArrearsTotal", "currentArrearsStudentsCount",
     "currentArrearsDetails", "statCollected", "alertsList", "statDueSessions"]) {
     if ($(id)) $(id).textContent = "";
   }
@@ -9116,6 +9116,7 @@ function renderDailyFreeStudents(freeStudents) {
 function setDailyReportLoadingState() {
   [
     ["dailyPaidDetails", "جاري تحميل تفاصيل التحصيل..."],
+    ["dailyOtherPaidDetails", "جاري تحميل الدفعات الأخرى..."],
     ["dailyDeferredDetails", "جاري تحميل بيانات الآجل..."],
     ["currentArrearsDetails", "جاري تحميل المتأخرات..."],
     ["dailyFreeStudents", "جاري تحميل أسماء المعفيين..."]
@@ -9164,7 +9165,7 @@ async function loadDailyPaymentSummary() {
         .select(
           "student_id, amount, payment_method, paid_at, payment_source, package_sessions, " +
           "attendance:attendance!payments_attendance_id_fkey(" +
-            "session:sessions!attendance_session_id_fkey(group_id, group:groups!sessions_group_id_fkey(name)))"
+            "session:sessions!attendance_session_id_fkey(session_date, group_id, group:groups!sessions_group_id_fkey(name)))"
         )
         .gte("paid_at", dayStart.toISOString())
         .lt("paid_at", dayEnd.toISOString())
@@ -9279,13 +9280,17 @@ async function loadDailyPaymentSummary() {
         .map(payment => {
           const student =
             dailyReportStudentById(payment.student_id);
-          const groupInfo =
-            dailyReportItemGroup(student, payment.attendance?.session);
+          const session = payment.attendance?.session;
+          const groupInfo = dailyReportItemGroup(student, session);
 
           return {
             studentName: student?.name || "طالب غير ظاهر",
             amount: Number(payment.amount || 0),
+            sessionDate: session?.session_date,
             note: [
+              session?.session_date
+                ? `حصة ${session.session_date}`
+                : "دفعة مستقلة",
               payment.payment_source === "session_package"
                 ? `باقة ${Number(payment.package_sessions || 0)} حصص`
                 : "",
@@ -9365,6 +9370,7 @@ async function loadDailyPaymentSummary() {
           studentName: student?.name || "طالب غير ظاهر",
           amount: Number(row.charge_amount || 0),
           note: "حصة اليوم",
+          sessionDate: reportDate,
           ...groupInfo
         };
       })
@@ -9403,17 +9409,29 @@ async function loadDailyPaymentSummary() {
       paymentsResult.error &&
       attendanceDetailsFailed
     ) {
-      $("dailyPaidStudentsCount").textContent = "—";
-      $("dailyPaidDetails").innerHTML =
-        '<div class="daily-report-empty daily-report-error">تعذر تحميل تفاصيل التحصيل الآن</div>';
+      for (const [countId, detailsId] of [
+        ["dailyPaidStudentsCount", "dailyPaidDetails"],
+        ["dailyOtherPaidCount", "dailyOtherPaidDetails"]
+      ]) {
+        $(countId).textContent = "—";
+        $(detailsId).innerHTML =
+          '<div class="daily-report-empty daily-report-error">تعذر تحميل تفاصيل التحصيل الآن</div>';
+      }
     } else {
-      $("dailyPaidStudentsCount").textContent =
-        `${paidItems.length} عملية`;
+      const todaySessionItems = paidItems.filter(item => item.sessionDate === reportDate);
+      const otherPaidItems = paidItems.filter(item => item.sessionDate !== reportDate);
+      $("dailyPaidStudentsCount").textContent = `${todaySessionItems.length} عملية`;
+      $("dailyOtherPaidCount").textContent = paymentsResult.error ? "—" : `${otherPaidItems.length} عملية`;
 
       renderDailyAmountDetails(
         "dailyPaidDetails",
-        paidItems,
-        "لا توجد عمليات تحصيل مسجلة اليوم"
+        todaySessionItems,
+        "لا يوجد تحصيل مرتبط بحصص اليوم"
+      );
+      renderDailyAmountDetails(
+        "dailyOtherPaidDetails",
+        otherPaidItems,
+        paymentsResult.error ? "تعذر تحميل الدفعات الأخرى" : "لا توجد دفعات أخرى مسجلة اليوم"
       );
     }
 
@@ -9463,6 +9481,7 @@ async function loadDailyPaymentSummary() {
 
     [
       "dailyPaidDetails",
+      "dailyOtherPaidDetails",
       "dailyDeferredDetails",
       "dailyFreeStudents"
     ].forEach(targetId => {
