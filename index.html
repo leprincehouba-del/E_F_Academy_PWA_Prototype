@@ -797,7 +797,7 @@
           <div class="daily-summary-grid">
             <div class="list-item">
               <div>
-                <span>إجمالي التحصيل اليوم</span>
+                <span>إجمالي الدفعات المسجلة اليوم</span>
                 <strong id="dailyPaidTotal">0.00 جنيه</strong>
               </div>
             </div>
@@ -827,11 +827,21 @@
           <div class="daily-report-sections">
             <details class="daily-report-section" open>
               <summary>
-                <span>تفاصيل التحصيل حسب المجموعة</span>
+                <span>تحصيل حصص اليوم حسب المجموعة</span>
                 <strong id="dailyPaidStudentsCount">0 عملية</strong>
               </summary>
               <div id="dailyPaidDetails" class="daily-report-content">
                 <div class="daily-report-empty">جاري تحميل تفاصيل التحصيل...</div>
+              </div>
+            </details>
+
+            <details class="daily-report-section">
+              <summary>
+                <span>دفعات اليوم لحصص بتواريخ أخرى ودفعات مستقلة</span>
+                <strong id="dailyOtherPaidCount">0 عملية</strong>
+              </summary>
+              <div id="dailyOtherPaidDetails" class="daily-report-content">
+                <div class="daily-report-empty">جاري تحميل الدفعات الأخرى...</div>
               </div>
             </details>
 
@@ -893,7 +903,7 @@
 
           <article class="panel">
             <div class="panel-head">
-              <div><span class="eyebrow">سجل اليوم</span><h3>آخر المدفوعات</h3></div>
+              <div><h3>آخر المدفوعات</h3></div>
             </div>
             <div id="paymentLog" class="list-stack"></div>
           </article>
@@ -1663,7 +1673,7 @@
     </div>
   </template>
   <script src="supabase.js"></script>
-  <script src="app.js?v=payment-groups-20261212" defer></script>
+  <script src="app.js?v=collection-session-date-20261212" defer></script>
   <script src="teacher-reader.js?v=27-ink-scroll" defer></script>
   <script src="academy-chat.js?v=3" defer></script>
   <dialog id="addGroupDialog">

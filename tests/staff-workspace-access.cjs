@@ -23,6 +23,9 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
   }
   window.fetch = () => assert.fail("test cannot make live requests");
   const user = { id: "test-user" };
+  const today = new Date();
+  const reportDate = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"),
+    String(today.getDate()).padStart(2, "0")].join("-");
   const calls = [];
   const resultFor = table => {
     if (table === "user_profiles") return { data: { role, is_active: true, full_name: "Test Account" } };
@@ -45,7 +48,9 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
     if (table === "payments") return { data: [
       { student_id: "test-student", amount: 25, paid_at: "2026-11-27T08:00:00Z", payment_method: "cash" },
       { student_id: "test-student", amount: 40, paid_at: "2026-11-27T09:00:00Z", payment_method: "cash",
-        attendance: { session: { group_id: "group-b", group: { name: "مجموعة ب" } } } }
+        attendance: { session: { session_date: reportDate, group_id: "group-b", group: { name: "مجموعة ب" } } } },
+      { student_id: "test-student", amount: 20, paid_at: "2026-11-27T09:00:00Z", payment_method: "cash",
+        attendance: { session: { session_date: "2026-11-01", group_id: "group-a", group: { name: "مجموعة أ" } } } }
     ] };
     return { data: [] };
   };
@@ -73,7 +78,7 @@ async function openApp({ role = "manager", permissionReply, restore = true, save
     rpc: async name => {
       calls.push(name);
       if (name === "get_owner_daily_payment_report_v2") {
-        return { data: { paid_total: 65, deferred_total: 10 } };
+        return { data: { paid_total: 85, deferred_total: 10 } };
       }
       return { data: [] };
     }
@@ -210,9 +215,12 @@ async function mobileBack(app) {
     section.querySelector(".daily-report-grade-head span").textContent
   ]);
   assert.deepEqual(reportGroups("dailyPaidDetails"), [
-    ["مجموعة أ", "25.00 جنيه"], ["مجموعة ب", "40.00 جنيه"]
+    ["مجموعة ب", "40.00 جنيه"]
   ]);
-  assert.equal(owner.el("dailyPaidTotal").textContent, "65.00 جنيه");
+  assert.deepEqual(reportGroups("dailyOtherPaidDetails"), [["مجموعة أ", "45.00 جنيه"]]);
+  assert.match(owner.el("dailyOtherPaidDetails").textContent, /حصة 2026-11-01/);
+  assert.match(owner.el("dailyOtherPaidDetails").textContent, /دفعة مستقلة/);
+  assert.equal(owner.el("dailyPaidTotal").textContent, "85.00 جنيه");
   assert.deepEqual(reportGroups("dailyDeferredDetails"), [["مجموعة ب", "10.00 جنيه"]]);
   assert.deepEqual(reportGroups("currentArrearsDetails"), [
     ["مجموعة أ", "12.00 جنيه"], ["مجموعة ب", "5.00 جنيه"]
