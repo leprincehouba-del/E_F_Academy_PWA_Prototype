@@ -843,13 +843,17 @@
       const radius = (state.eraserWidth / Math.max(1, canvas.clientWidth)) / state.zoom;
       const next = info.strokes.flatMap(stroke => eraseStrokePart(stroke, point, radius));
       const changed = next.length !== info.strokes.length || next.some((stroke, index) => stroke.points.length !== info.strokes[index]?.points?.length);
-      if (changed) { info.strokes = next; redrawInk(info); saveStrokes(info); }
+      if (changed) info.strokes = next;
+      return changed;
     };
+    const commitErase = () => { redrawInk(info); saveStrokes(info); };
     canvas.addEventListener("pointerdown", event => {
       if (state.mode === "hand") return;
       event.preventDefault();
       event.stopPropagation();
-      if (state.isDrawing || (event.pointerType === "mouse" && event.button !== 0)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (state.isDrawing && event.isPrimary) state.finishInkGesture?.();
+      if (state.isDrawing) return;
       if (!info.strokesLoaded) {
         ensureStrokes(info);
         showToast("لحظة واحدة لتجهيز الكتابة على هذه الصفحة");
@@ -868,15 +872,23 @@
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
       captureBoardPointer(canvas, event.pointerId);
-      if (erasing) erase(point);
-      else drawStroke(info.inkContext, active.stroke, info);
+      if (erasing) {
+        if (erase(point)) commitErase();
+      } else {
+        drawStroke(info.inkContext, active.stroke, info);
+      }
     }, { passive: false });
     const handleInkMove = event => {
       if (!active || active.pointerId !== event.pointerId) return;
       event.preventDefault();
       const samples = event.getCoalescedEvents?.();
       const events = samples?.length ? samples : [event];
-      if (active.erasing) { events.forEach(item => erase(pointerPoint(item, info, active.rect))); return; }
+      if (active.erasing) {
+        let changed = false;
+        for (const item of events) changed = erase(pointerPoint(item, info, active.rect)) || changed;
+        if (changed) commitErase();
+        return;
+      }
       const ctx = info.inkContext || canvas.getContext("2d", { alpha: true });
       info.inkContext = ctx;
       const { stroke } = active;
@@ -1365,6 +1377,7 @@
     const distance = values => Math.hypot(values[1].x - values[0].x, values[1].y - values[0].y);
     viewport.addEventListener("pointerdown", event => {
       if (state.mode !== "hand") return;
+      if (event.isPrimary && pointers.size) state.cancelHandGesture();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       captureBoardPointer(viewport, event.pointerId);
       if (pointers.size === 1) pan = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
@@ -1638,8 +1651,8 @@
     finally { state.activation = null; }
   }
   function deactivate() {
-    endBoardGestures();
     persistReadingProgress();
+    endBoardGestures();
     if (state.pointSelection) clearPointSelection();
     state.active = false;
     state.boardRoster = null;
