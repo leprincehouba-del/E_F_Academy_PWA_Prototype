@@ -38,7 +38,7 @@ assert.match(source, /String\(item\.reasonKey \|\| "participation"\) === String\
 assert.match(source, /teacherReaderReason[\s\S]*addEventListener\("change"[\s\S]*renderStudents\(\)/, "changing reason must refresh every student counter immediately");
 assert.match(source, /IntersectionObserver/, "continuous viewer must lazily render nearby pages");
 assert.match(source, /getCoalescedEvents/, "pen must consume high-frequency pointer samples");
-assert.match(source, /pointerrawupdate/, "supported screens must use the lowest-latency pointer stream");
+assert.match(source, /window\.addEventListener\("pointermove", handleInkMove/, "ink follows pointermove even on touch screens without reliable raw events");
 assert.match(source, /cachedRect/, "pen coordinates must reuse one layout measurement per stroke");
 assert.match(source, /renderQueue/, "PDF pages must use a deduplicated render scheduler");
 assert.match(source, /queuePageNeighborhood/, "nearby pages must be prepared before navigation");

@@ -809,10 +809,11 @@
     });
   }
 
-  function resumePdfAfterInk(pageNumber) {
+  function resumePdfAfterInk(info) {
     state.isDrawing = false;
     requestAnimationFrame(() => {
-      queuePageNeighborhood(pageNumber);
+      if (state.isDrawing || state.pages.get(info.number) !== info) return;
+      queuePageNeighborhood(info.number);
       runRenderQueue();
     });
   }
@@ -827,9 +828,14 @@
         current = [];
       }
     }
+    if (current.length === stroke.points.length) return [stroke];
     if (current.length > 1) parts.push({ ...stroke, points: current });
     return parts;
   }
+  function captureBoardPointer(target, pointerId) {
+    try { target.setPointerCapture?.(pointerId); } catch {}
+  }
+
   function bindInk(info) {
     const canvas = info.ink;
     let active = null;
@@ -837,55 +843,80 @@
       const radius = (state.eraserWidth / Math.max(1, canvas.clientWidth)) / state.zoom;
       const next = info.strokes.flatMap(stroke => eraseStrokePart(stroke, point, radius));
       const changed = next.length !== info.strokes.length || next.some((stroke, index) => stroke.points.length !== info.strokes[index]?.points?.length);
-      if (changed) { info.strokes = next; redrawInk(info); saveStrokes(info); }
+      if (changed) info.strokes = next;
+      return changed;
     };
+    const commitErase = () => { redrawInk(info); saveStrokes(info); };
     canvas.addEventListener("pointerdown", event => {
       if (state.mode === "hand") return;
       event.preventDefault();
       event.stopPropagation();
-      if (state.isDrawing || (event.pointerType === "mouse" && event.button !== 0)) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      if (state.isDrawing && event.isPrimary) state.finishInkGesture?.();
+      if (state.isDrawing) return;
       if (!info.strokesLoaded) {
         ensureStrokes(info);
         showToast("لحظة واحدة لتجهيز الكتابة على هذه الصفحة");
         return;
       }
-      setCurrentPage(info.number); resizeInk(info, true); pausePdfForInk();
-      canvas.setPointerCapture?.(event.pointerId);
+      setCurrentPage(info.number); resizeInk(info, true);
       const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
       const point = pointerPoint(event, info, rect);
-      if (state.mode === "eraser") { active = { pointerId: event.pointerId, erasing: true, rect }; erase(point); return; }
-      active = { pointerId: event.pointerId, color: state.color, width: state.penWidth, points: [point], rect };
+      const erasing = state.mode === "eraser";
+      active = { pointerId: event.pointerId, erasing, rect,
+        stroke: { color: state.color, width: state.penWidth, points: [point] } };
+      pausePdfForInk();
+      state.finishInkGesture = finish;
+      window.addEventListener("pointermove", handleInkMove, { passive: false });
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+      captureBoardPointer(canvas, event.pointerId);
+      if (erasing) {
+        if (erase(point)) commitErase();
+      } else {
+        drawStroke(info.inkContext, active.stroke, info);
+      }
     }, { passive: false });
     const handleInkMove = event => {
       if (!active || active.pointerId !== event.pointerId) return;
       event.preventDefault();
-      const events = event.getCoalescedEvents?.() || [event];
-      if (active.erasing) { events.forEach(item => erase(pointerPoint(item, info, active.rect))); return; }
+      const samples = event.getCoalescedEvents?.();
+      const events = samples?.length ? samples : [event];
+      if (active.erasing) {
+        let changed = false;
+        for (const item of events) changed = erase(pointerPoint(item, info, active.rect)) || changed;
+        if (changed) commitErase();
+        return;
+      }
       const ctx = info.inkContext || canvas.getContext("2d", { alpha: true });
       info.inkContext = ctx;
-      const previous = active.points[active.points.length - 1];
+      const { stroke } = active;
+      const previous = stroke.points[stroke.points.length - 1];
       ctx.beginPath();
       ctx.moveTo(previous.x * canvas.width, previous.y * canvas.height);
       for (const item of events) {
         const next = pointerPoint(item, info, active.rect);
-        active.points.push(next);
+        stroke.points.push(next);
         ctx.lineTo(next.x * canvas.width, next.y * canvas.height);
       }
-      strokePaint(ctx, active, info); ctx.stroke();
+      strokePaint(ctx, stroke, info); ctx.stroke();
     };
-    canvas.addEventListener("onpointerrawupdate" in window ? "pointerrawupdate" : "pointermove", handleInkMove, { passive: false });
-    const finish = event => {
-      if (!active || active.pointerId !== event.pointerId) return;
-      if (!active.erasing) {
-        if (active.points.length === 1) active.points.push({ ...active.points[0] });
-        info.strokes.push(active); saveStrokes(info);
-      }
+    function finish(event) {
+      if (!active || (event && active.pointerId !== event.pointerId)) return;
+      const { pointerId, erasing, stroke } = active;
       active = null;
-      try { canvas.releasePointerCapture?.(event.pointerId); } catch {}
-      resumePdfAfterInk(info.number);
-    };
-    canvas.addEventListener("pointerup", finish);
-    canvas.addEventListener("pointercancel", finish);
+      state.finishInkGesture = null;
+      window.removeEventListener("pointermove", handleInkMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      try { canvas.releasePointerCapture?.(pointerId); } catch {}
+      if (!erasing) {
+        info.strokes.push(stroke);
+        saveStrokes(info);
+      }
+      resumePdfAfterInk(info);
+    }
     canvas.addEventListener("lostpointercapture", finish);
   }
 
@@ -1049,24 +1080,35 @@
   }
 
   function renderVisiblePages(force = false) {
-    if (state.openingBook) return;
+    if (state.openingBook || state.isDrawing) return;
     const viewport = el("teacherReaderViewport");
     if (!viewport || state.zooming) return;
     const box = viewport.getBoundingClientRect();
-    const visible = [...state.pages.values()].filter(info => {
-      const rect = info.wrap.getBoundingClientRect();
-      return rect.bottom > box.top - box.height && rect.top < box.bottom + box.height;
-    });
-    visible.forEach((info, index) => { resizeInk(info); queuePdfPage(info, index, force); });
+    const firstEdge = box.top - box.height, lastEdge = box.bottom + box.height;
+    let first = 1, end = state.pages.size + 1;
+    // Page boxes are vertically ordered. Skip directly to the visible range.
+    while (first < end) {
+      const middle = Math.floor((first + end) / 2);
+      if (state.pages.get(middle).wrap.getBoundingClientRect().bottom <= firstEdge) first = middle + 1;
+      else end = middle;
+    }
     const center = (box.top + box.bottom) / 2;
-    const onScreen = visible.filter(info => {
+    let nearest = null, nearestDistance = Infinity;
+    const visible = [];
+    for (let number = first; number <= state.pages.size; number++) {
+      const info = state.pages.get(number);
       const rect = info.wrap.getBoundingClientRect();
-      return rect.bottom > box.top && rect.top < box.bottom;
-    }).sort((a, b) => {
-      const ar = a.wrap.getBoundingClientRect(), br = b.wrap.getBoundingClientRect();
-      return Math.abs((ar.top + ar.bottom) / 2 - center) - Math.abs((br.top + br.bottom) / 2 - center);
-    });
-    if (onScreen[0]) { setCurrentPage(onScreen[0].number); updatePageIndicator(state.currentPage); }
+      if (rect.top >= lastEdge) break;
+      visible.push(info);
+      if (rect.bottom <= box.top || rect.top >= box.bottom) continue;
+      const distance = Math.abs((rect.top + rect.bottom) / 2 - center);
+      if (distance < nearestDistance) { nearest = info; nearestDistance = distance; }
+    }
+    if (nearest) { setCurrentPage(nearest.number); updatePageIndicator(state.currentPage); }
+    const nearby = new Set(visible);
+    state.renderQueue = state.renderQueue.filter(({ info }) =>
+      nearby.has(info) || Math.abs(info.number - state.currentPage) <= 3);
+    visible.forEach((info, index) => { resizeInk(info); queuePdfPage(info, index, force); });
     queuePageNeighborhood(state.currentPage, force);
   }
 
@@ -1143,6 +1185,7 @@
   }
 
   function resetBook() {
+    endBoardGestures();
     const generation = ++state.bookGeneration;
     state.observer?.disconnect();
     state.renderQueue = [];
@@ -1251,9 +1294,14 @@
     showToast("تم حفظ الكتاب لهذه المجموعة");
   }
 
+  function endBoardGestures() {
+    state.finishInkGesture?.();
+    state.cancelHandGesture?.();
+  }
+
   function setMode(mode) {
     const viewport = el("teacherReaderViewport");
-    if (mode !== state.mode) state.cancelHandGesture?.();
+    if (mode !== state.mode) endBoardGestures();
     state.mode = mode;
     viewport?.classList.toggle("reader-ink-mode", mode !== "hand");
     if (viewport && mode !== "hand") {
@@ -1318,7 +1366,7 @@
       pointers.clear();
       pan = pinch = null;
       for (const pointerId of captured) {
-        if (viewport.hasPointerCapture?.(pointerId)) viewport.releasePointerCapture(pointerId);
+        try { viewport.releasePointerCapture?.(pointerId); } catch {}
       }
     };
     const stopInkScroll = event => {
@@ -1329,15 +1377,16 @@
     const distance = values => Math.hypot(values[1].x - values[0].x, values[1].y - values[0].y);
     viewport.addEventListener("pointerdown", event => {
       if (state.mode !== "hand") return;
+      if (event.isPrimary && pointers.size) state.cancelHandGesture();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      viewport.setPointerCapture?.(event.pointerId);
+      captureBoardPointer(viewport, event.pointerId);
       if (pointers.size === 1) pan = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop };
       if (pointers.size === 2) {
         const values = [...pointers.values()];
         pinch = { distance: Math.max(1, distance(values)), zoom: state.zoom };
       }
     });
-    viewport.addEventListener("pointermove", event => {
+    window.addEventListener("pointermove", event => {
       if (state.mode !== "hand" || !pointers.has(event.pointerId)) return;
       event.preventDefault();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -1363,8 +1412,8 @@
       pan = remaining ? { x: remaining.x, y: remaining.y, left: viewport.scrollLeft, top: viewport.scrollTop } : null;
       try { viewport.releasePointerCapture?.(event.pointerId); } catch {}
     };
-    viewport.addEventListener("pointerup", finish);
-    viewport.addEventListener("pointercancel", finish);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
     viewport.addEventListener("lostpointercapture", event => {
       if (pointers.has(event.pointerId)) finish(event);
     });
@@ -1402,6 +1451,7 @@
       content.toggleAttribute("inert", locked);
     }
     if (locked) {
+      endBoardGestures();
       el("teacherReaderViewport").scrollTo?.({
         top: el("teacherReaderViewport").scrollTop,
         left: el("teacherReaderViewport").scrollLeft,
@@ -1556,8 +1606,12 @@
       if (state.active) { refreshStudentArrears(); syncPoints("retry"); }
     });
     window.addEventListener("offline", () => { if (state.active) pointStatus(); });
+    window.addEventListener("blur", endBoardGestures);
     document.addEventListener("visibilitychange", () => {
-      if (document.hidden) clearPointSelection();
+      if (document.hidden) {
+        endBoardGestures();
+        clearPointSelection();
+      }
       if (state.active && !document.hidden) { refreshStudentArrears(); syncPoints("retry"); }
     });
     setInterval(() => { if (!document.hidden) refreshStudentArrears(); }, 8000);
@@ -1598,6 +1652,7 @@
   }
   function deactivate() {
     persistReadingProgress();
+    endBoardGestures();
     if (state.pointSelection) clearPointSelection();
     state.active = false;
     state.boardRoster = null;

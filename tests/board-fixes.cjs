@@ -255,7 +255,7 @@ console.log("PASS: continuous PDF scrolling, direct page jump, 101-student touch
     const currentPointEvents = () => [];
     const showToast = message => { throw Error(message); };
     ${["pointStatus", "clearPointSelection", "updatePointSelection", "selectPointStudent",
-       "consumePointSelection", "renderStudents", "renderTouchLock", "changeTouchLock",
+       "consumePointSelection", "renderStudents", "endBoardGestures", "renderTouchLock", "changeTouchLock",
        "bindTouchLock"].map(readerFunction).join("\n")}
     renderStudents();
     const a = document.querySelector('[data-reader-student="a"]');
