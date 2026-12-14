@@ -50,7 +50,7 @@ export function getDocument(){
   render:({canvasContext,viewport})=>{canvasContext.fillStyle=n%2?'#fff':'#f5f8ff';canvasContext.fillRect(0,0,viewport.width,viewport.height);canvasContext.fillStyle='#123';canvasContext.font='32px sans-serif';canvasContext.fillText('Page '+n,30,55);const fail=n===2&&pageTwoAttempts++===0;return {promise:fail?Promise.reject(new Error('transient page failure')):n===window.hangingPdfPage?new Promise(()=>{}):Promise.resolve(),cancel(){}}},
   cleanup(){}
  });
- return {promise:Promise.resolve({numPages:183,getPage:async n=>page(n),destroy(){}})};
+ return {promise:Promise.resolve({numPages:205,getPage:async n=>page(n),destroy(){}})};
 }`;
 
 (async () => {
@@ -144,7 +144,7 @@ export function getDocument(){
 
     await page.locator("#teacherReaderPdfInput").setInputFiles({name:"continuous-test.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-test")});
     await page.locator(".teacher-reader-page-wrap").nth(182).waitFor();
-    assert.equal(await page.locator(".teacher-reader-page-wrap").count(), 183, "all long-book page positions exist in one continuous document");
+    assert.equal(await page.locator(".teacher-reader-page-wrap").count(), 205, "all long-book page positions exist in one continuous document");
     await page.locator('[data-page="2"].rendered').waitFor({timeout:4000});
     await page.locator("#teacherReaderFreezeTouch").click();
     await page.locator("#teacherReaderTouchPin").fill("2580");
@@ -177,16 +177,16 @@ export function getDocument(){
     assert.ok(Math.abs(jump.scrollTop - jump.targetTop) < 60, "go-to-page reaches the requested page");
     assert.equal(jump.handActive, true, "jump must preserve the active viewer mode");
     await page.evaluate(() => document.body.classList.add("screen-board-account"));
-    await page.locator("#teacherReaderScreenPageNumber").fill("183");
+    await page.locator("#teacherReaderScreenPageNumber").fill("205");
     await page.locator("#teacherReaderScreenGoPage").click();
     await page.waitForTimeout(700);
     const screenJump = await page.evaluate(() => ({
       scrollTop: document.getElementById("teacherReaderViewport").scrollTop,
-      targetTop: document.querySelector('[data-page="183"]').offsetTop,
+      targetTop: document.querySelector('[data-page="205"]').offsetTop,
       total: document.getElementById("teacherReaderScreenPageTotal").textContent
     }));
     assert.ok(Math.abs(screenJump.scrollTop - screenJump.targetTop) < 60, "screen-account go-to-page reaches the last page");
-    assert.equal(screenJump.total, "183", "screen-account page control shows the complete long book");
+    assert.equal(screenJump.total, "205", "screen-account page control shows the complete long book");
     // Screen mode must retain working ink controls and page-local zoom anchors.
     assert.equal(await page.locator('[data-reader-mode="pen"]').isVisible(), true);
     assert.equal(await page.locator('[data-reader-mode="eraser"]').isVisible(), true);
@@ -223,9 +223,17 @@ export function getDocument(){
     const x = Math.max(rect.x + 30, vr.x + 30), y = Math.max(rect.y + 100, vr.y + 100);
     const scrollPosition = () => page.locator("#teacherReaderViewport").evaluate(view => [view.scrollLeft, view.scrollTop]);
     const inkPosition = await scrollPosition();
+    await page.evaluate(() => {
+      window.originalPointerCapture = Element.prototype.setPointerCapture;
+      Element.prototype.setPointerCapture = () => { throw new DOMException("Pointer unavailable", "NotFoundError"); };
+      window.originalCoalescedEvents = PointerEvent.prototype.getCoalescedEvents;
+      PointerEvent.prototype.getCoalescedEvents = () => [];
+    });
     await page.mouse.move(x, y); await page.mouse.down();
     await page.mouse.move(x + 100, y + 30, {steps:15});
     await page.mouse.wheel(30, 100);
+    // Some panels stop delivering the active pointer after focus changes.
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await page.mouse.up();
     await page.waitForTimeout(100);
     assert.deepEqual(await scrollPosition(), inkPosition, "a wheel gesture during writing must not move the book");
@@ -244,9 +252,15 @@ export function getDocument(){
     assert.deepEqual(await scrollPosition(), inkPosition, "touch erasing and wheel input must leave both scroll axes fixed");
     assert.equal(await ink.evaluate(canvas => canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4===3&&v>0)), false, "screen eraser removes the drawn stroke");
     await page.locator('[data-reader-mode="hand"]').click();
-    await page.mouse.move(x, y);
+    await page.mouse.move(x, y + 60);
     const handPosition = await scrollPosition();
-    await page.mouse.wheel(0, 125);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 4 });
+    await page.mouse.up();
+    await page.evaluate(() => {
+      Element.prototype.setPointerCapture = window.originalPointerCapture;
+      PointerEvent.prototype.getCoalescedEvents = window.originalCoalescedEvents;
+    });
     await page.waitForFunction(top => document.getElementById("teacherReaderViewport").scrollTop > top, handPosition[1]);
     await page.evaluate(() => { window.hangingPdfPage = 167; });
     await page.locator("#teacherReaderScreenPageNumber").fill("167");
@@ -258,7 +272,7 @@ export function getDocument(){
     await page.locator("#teacherReaderScreenGoPage").click();
     await page.locator('[data-page="179"].rendered').waitFor({timeout:5000});
     assert.deepEqual(errors, [], "browser run has no JavaScript errors");
-    console.log("PASS: Chromium continuous 183-page PDF, transient-page retry, both page jumps, and 101-student touch list.");
+    console.log("PASS: Chromium continuous 205-page PDF, transient-page retry, both page jumps, and 101-student touch list.");
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));
