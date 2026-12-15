@@ -586,6 +586,8 @@
           (!item.undoOf || !state.pointEvents.some(original => original.id === item.undoOf && original.status === "pending"))
         );
         if (!event) break;
+        // Give input and painting a turn between queued operations.
+        if (attempted.size) await new Promise(resolve => setTimeout(resolve, 0));
         attempted.add(event.id);
         const original = event.undoOf && state.pointEvents.find(item => item.id === event.undoOf);
         if (event.undoOf && original?.status !== "synced") {
@@ -659,8 +661,6 @@
         }
         persistPointEvents(); pointStatus();
         if (transportIssue) break;
-        // Even immediately resolved requests must yield to input and painting.
-        await new Promise(resolve => setTimeout(resolve, 0));
       }
     } catch {
       transportIssue = true;
