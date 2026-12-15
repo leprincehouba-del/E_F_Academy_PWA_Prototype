@@ -154,7 +154,7 @@ const rosterResult = vm.runInNewContext(`
   const el = id => document.getElementById(id);
   const studentsForGroup = () => Array.from({length:101}, (_,i) => ({id:"student-"+i,name:"طالب "+i,points:i,dueSessions:i===0?3:2}));
   const BOARD_ARREARS_LIMIT = 3, BOARD_ARREARS_MESSAGE = "موقوف بسبب المتأخرات";
-  const pointCount = () => 0; const safe = value => String(value); const updatePointSelection = () => {};
+  const selectedPointReason = () => "participation"; const currentPointEvents = () => []; const pointCount = () => 0; const safe = value => String(value); const updatePointSelection = () => {};
   const addPoint = () => {}; const removePoint = () => {};
   ${appFunction("rankStudentsByPoints")}
   ${readerFunction("renderStudents")}
@@ -246,7 +246,7 @@ console.log("PASS: continuous PDF scrolling, direct page jump, 101-student touch
     const selectedGroup = () => ({ id: "group" });
     const studentsForGroup = () => [{ id: "a", name: "أحمد" }, { id: "b", name: "بسمة", dueSessions: 3 }];
     const rankStudentsByPoints = roster => roster;
-    const pointCount = () => 0;
+    const pointCount = () => 0; const selectedPointReason = () => "participation";
     const calls = [];
     const addPoint = id => calls.push([id, 1]);
     const removePoint = id => calls.push([id, -1]);
@@ -301,4 +301,31 @@ console.log("PASS: continuous PDF scrolling, direct page jump, 101-student touch
   context.close();
   console.log("PASS: student selection is single-use, scoped and expires; touch lock gates the board until correct PIN.");
 
+}
+
+// Large histories must be aggregated once per roster, with the same confirmed,
+// reason-specific signed totals displayed on each nameplate.
+{
+  const left = { innerHTML: "" }, right = { innerHTML: "" };
+  let reads = 0;
+  const events = Array.from({length: 10000}, (_, i) => ({
+    studentId: String(i % 100), points: 1, reasonKey: "participation",
+    get status() { reads++; return "synced"; }
+  }));
+  events.push({studentId:"0",points:-2,status:"synced",reasonKey:"participation"},
+    {studentId:"0",points:80,status:"pending",reasonKey:"participation"},
+    {studentId:"0",points:80,status:"synced",reasonKey:"homework"});
+  vm.runInNewContext(`(${readerFunction("renderStudents")})()`, {
+    el: id => id === "teacherReaderStudentsLeft" ? left : right,
+    document: { querySelectorAll: () => [] },
+    rankStudentsByPoints: list => list,
+    studentsForGroup: () => Array.from({length:100}, (_,i)=>({id:String(i),name:`Student ${i}`,dueSessions:0})),
+    selectedPointReason: () => "participation", currentPointEvents: () => events,
+    BOARD_ARREARS_LIMIT: 3, safe: String, updatePointSelection() {},
+    pointCount() { throw Error("roster must not rescan history per student"); }
+  });
+  assert.equal(reads,10000,'100 students share one history scan');
+  assert.match(left.innerHTML, /student-count">98<\/span>/);
+  assert.match(right.innerHTML, /student-count">100<\/span>/);
+  console.log("PASS: 100-student roster and 10000-event history use one pass with signed confirmed reason totals.");
 }
