@@ -38,6 +38,8 @@
     renderSequence: 0,
     renderScanFrame: 0,
     isDrawing: false,
+    isPanning: false,
+    pdfRenderTask: null,
     bitmapCacheLimit: 8,
     saveTimers: new Map(),
     pointEvents: [],
@@ -800,13 +802,13 @@
     return { x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) };
   }
 
+  function cancelPdfRender() {
+    try { state.pdfRenderTask?.cancel(); } catch {}
+  }
+
   function pausePdfForInk() {
     state.isDrawing = true;
-    state.pages.forEach(info => {
-      if (info.renderTask) {
-        try { info.renderTask.cancel(); } catch {}
-      }
-    });
+    cancelPdfRender();
   }
 
   function resumePdfAfterInk(info) {
@@ -930,7 +932,7 @@
     const viewport = el("teacherReaderViewport").getBoundingClientRect();
     active
       .filter(info => {
-        if (protectedPages.has(info.number) || info.renderTask || info.visibleRatio > 0) return false;
+        if (protectedPages.has(info.number) || info.renderTask) return false;
         const rect = info.wrap.getBoundingClientRect();
         return rect.bottom <= viewport.top || rect.top >= viewport.bottom;
       })
@@ -948,23 +950,23 @@
     info.retryTimer = setTimeout(() => {
       info.retryTimer = 0;
       if (state.pages.get(info.number) !== info || targetZoom !== state.zoom || state.isDrawing) return;
-      if (info.visibleRatio > 0 || Math.abs(info.number - state.currentPage) <= 3) queuePdfPage(info, 0, true);
+      if (Math.abs(info.number - state.currentPage) <= 3) queuePdfPage(info, 0, true);
     }, delay);
   }
 
   function boundedViewport(pdfPage, scale) {
     const viewport = pdfPage.getViewport({ scale });
-    const pixelLimit = usesNativeBoardTools() ? 4000000 : 5000000;
+    const pixelLimit = usesNativeBoardTools() ? 2000000 : 5000000;
     const reduction = Math.min(1, Math.sqrt(pixelLimit / (viewport.width * viewport.height)));
     return reduction < 1 ? pdfPage.getViewport({ scale: scale * reduction }) : viewport;
   }
 
   async function renderPdfPageNow(info, targetZoom) {
     if (!info || !state.pdfDocument || state.isDrawing || state.zooming || info.renderedZoom === targetZoom) return false;
-    let task = null;
+    let task = null, buffer = null;
     try {
       const pdfPage = info.pdfPage || await boardDeadline(state.pdfDocument.getPage(info.number), 8000);
-      if (state.isDrawing || state.zooming || targetZoom !== state.zoom || state.pages.get(info.number) !== info) return false;
+      if (state.isDrawing || state.isPanning || state.zooming || targetZoom !== state.zoom || state.pages.get(info.number) !== info) return false;
       info.pdfPage = pdfPage;
       if (!info.sizeResolved) {
         const natural = pdfPage.getViewport({ scale: 1 });
@@ -973,19 +975,24 @@
         info.sizeResolved = true;
         resizeInk(info);
       }
-      const renderRatio = Math.max(1.5, Math.min(window.devicePixelRatio || 1, 2));
+      const renderRatio = usesNativeBoardTools()
+        ? Math.max(1.25, Math.min(window.devicePixelRatio || 1, 1.5))
+        : Math.max(1.5, Math.min(window.devicePixelRatio || 1, 2));
       const viewport = boundedViewport(pdfPage, info.baseScale * targetZoom * renderRatio);
-      const buffer = document.createElement("canvas");
+      buffer = document.createElement("canvas");
       buffer.width = Math.max(1, Math.round(viewport.width)); buffer.height = Math.max(1, Math.round(viewport.height));
       const context = buffer.getContext("2d", { alpha: false });
       // Replace the displayed canvas only after the new page is complete.
       task = pdfPage.render({ canvasContext: context, viewport });
-      info.renderTask = task;
+      info.renderTask = state.pdfRenderTask = task;
       await boardDeadline(task.promise, 8000);
-      if (state.pages.get(info.number) !== info || state.zooming || targetZoom !== state.zoom) return false;
-      buffer.className = info.pdf.className;
-      info.pdf.replaceWith(buffer);
+      if (state.pages.get(info.number) !== info || state.isPanning || state.zooming || targetZoom !== state.zoom) return false;
+      const previous = info.pdf;
+      buffer.className = previous.className;
+      previous.replaceWith(buffer);
       info.pdf = buffer;
+      buffer = null;
+      previous.width = previous.height = 1;
       info.renderedZoom = targetZoom; info.lastUsed = performance.now();
       info.wrap.classList.add("rendered");
       info.renderFailures = 0; clearTimeout(info.retryTimer); info.retryTimer = 0;
@@ -994,9 +1001,13 @@
     } catch (error) {
       if (task) { try { task.cancel(); } catch {} }
       if (error?.name !== "RenderingCancelledException") console.warn("PDF page render failed", error);
-      if (!state.isDrawing && targetZoom === state.zoom) schedulePageRetry(info, targetZoom);
+      if (!state.isDrawing && !state.isPanning && targetZoom === state.zoom) schedulePageRetry(info, targetZoom);
       return false;
-    } finally { if (task && info.renderTask === task) info.renderTask = null; }
+    } finally {
+      if (buffer) buffer.width = buffer.height = 1;
+      if (task && info.renderTask === task) info.renderTask = null;
+      if (task && state.pdfRenderTask === task) state.pdfRenderTask = null;
+    }
   }
 
   function queuePdfPage(info, priority = 5, force = false) {
@@ -1018,10 +1029,10 @@
   }
 
   async function runRenderQueue() {
-    if (state.renderLoopRunning || state.isDrawing || state.zooming) return;
+    if (state.renderLoopRunning || state.isDrawing || state.isPanning || state.zooming) return;
     state.renderLoopRunning = true;
     try {
-      while (state.renderQueue.length && !state.isDrawing && !state.zooming) {
+      while (state.renderQueue.length && !state.isDrawing && !state.isPanning && !state.zooming) {
         const item = state.renderQueue.shift();
         if (item.zoom !== state.zoom || state.pages.get(item.info.number) !== item.info) continue;
         if (item.force && item.info.renderedZoom === item.zoom) item.info.renderedZoom = 0;
@@ -1030,7 +1041,7 @@
       }
     } finally {
       state.renderLoopRunning = false;
-      if (state.renderQueue.length && !state.isDrawing && !state.zooming) queueMicrotask(runRenderQueue);
+      if (state.renderQueue.length && !state.isDrawing && !state.isPanning && !state.zooming) queueMicrotask(runRenderQueue);
     }
   }
 
@@ -1039,9 +1050,11 @@
     ensureStrokes(state.pages.get(pageNumber + 1));
     queuePdfPage(state.pages.get(pageNumber), 0, force);
     queuePdfPage(state.pages.get(pageNumber + 1), 1, force);
-    queuePdfPage(state.pages.get(pageNumber + 2), 2, force);
     queuePdfPage(state.pages.get(pageNumber - 1), 3, force);
-    queuePdfPage(state.pages.get(pageNumber + 3), 4, force);
+    if (!usesNativeBoardTools()) {
+      queuePdfPage(state.pages.get(pageNumber + 2), 2, force);
+      queuePdfPage(state.pages.get(pageNumber + 3), 4, force);
+    }
   }
 
   function updatePageIndicator(pageNumber = state.currentPage) {
@@ -1084,7 +1097,8 @@
     const viewport = el("teacherReaderViewport");
     if (!viewport || state.zooming) return;
     const box = viewport.getBoundingClientRect();
-    const firstEdge = box.top - box.height, lastEdge = box.bottom + box.height;
+    const margin = usesNativeBoardTools() ? 0 : box.height;
+    const firstEdge = box.top - margin, lastEdge = box.bottom + margin;
     let first = 1, end = state.pages.size + 1;
     // Page boxes are vertically ordered. Skip directly to the visible range.
     while (first < end) {
@@ -1108,7 +1122,8 @@
     const nearby = new Set(visible);
     state.renderQueue = state.renderQueue.filter(({ info }) =>
       nearby.has(info) || Math.abs(info.number - state.currentPage) <= 3);
-    visible.forEach((info, index) => { resizeInk(info); queuePdfPage(info, index, force); });
+    if (state.isPanning) return;
+    visible.forEach((info, index) => { ensureStrokes(info); resizeInk(info); queuePdfPage(info, index, force); });
     queuePageNeighborhood(state.currentPage, force);
   }
 
@@ -1150,32 +1165,9 @@
       }
     }
     container.appendChild(fragment);
-    state.observer = new IntersectionObserver(entries => {
-      if (generation !== state.bookGeneration || state.zooming) return;
-      entries.forEach(entry => {
-        const info = state.pages.get(Number(entry.target.dataset.page));
-        if (info) info.visibleRatio = entry.isIntersecting ? entry.intersectionRatio : 0;
-        if (entry.isIntersecting) {
-          ensureStrokes(info);
-          resizeInk(info);
-          queuePdfPage(info, Math.max(0, Math.round(4 - (entry.intersectionRatio * 4))));
-          queuePdfPage(state.pages.get(info.number + 1), 3);
-        }
-      });
-      const viewportRect = el("teacherReaderViewport").getBoundingClientRect();
-      const viewportCenter = (viewportRect.top + viewportRect.bottom) / 2;
-      const visible = [...state.pages.values()].filter(info => info.visibleRatio > 0).map(info => {
-        const rect = info.wrap.getBoundingClientRect();
-        return { info, rect, distance: Math.abs((rect.top + rect.bottom) / 2 - viewportCenter) };
-      }).filter(item => item.rect.bottom > viewportRect.top && item.rect.top < viewportRect.bottom);
-      if (visible.length) {
-        visible.sort((a, b) => a.distance - b.distance);
-        setCurrentPage(visible[0].info.number);
-        updatePageIndicator(state.currentPage);
-        queuePageNeighborhood(state.currentPage);
-      }
-      enforceBitmapCache();
-    }, { root: el("teacherReaderViewport"), rootMargin: "75% 0px", threshold: [0, .01, .25, .5, .75] });
+    state.observer = new IntersectionObserver(() => {
+      if (generation === state.bookGeneration) scheduleVisiblePages();
+    }, { root: el("teacherReaderViewport"), threshold: [0, .01, .25, .5, .75] });
     state.pages.forEach(info => state.observer.observe(info.wrap));
     container.hidden = false; el("teacherReaderEmpty").hidden = true;
     state.currentPage = 1;
@@ -1195,8 +1187,10 @@
     state.pages.forEach(info => {
       clearTimeout(info.retryTimer);
       clearTimeout(info.releaseTimer);
-      try { info.renderTask?.cancel(); } catch {}
+      info.pdf.width = info.pdf.height = 1;
+      info.ink.width = info.ink.height = 1;
     });
+    cancelPdfRender();
     state.pages.clear();
     const loading = state.bookLoadTask;
     const document = state.pdfDocument;
@@ -1230,7 +1224,8 @@
         standardFontDataUrl: PDF_STANDARD_FONT_URL,
         wasmUrl: PDF_WASM_URL,
         useSystemFonts: true,
-        disableFontFace: false
+        disableFontFace: false,
+        ...(usesNativeBoardTools() ? { canvasMaxAreaInBytes: 12000000 } : {})
       });
       state.bookLoadTask = loading;
       const pdfDocument = await boardDeadline(loading.promise, 15000);
@@ -1358,6 +1353,11 @@
   function bindHandGestures() {
     const viewport = el("teacherReaderViewport");
     const pointers = new Map();
+    const finishPan = () => {
+      if (!state.isPanning) return;
+      state.isPanning = false;
+      scheduleVisiblePages();
+    };
     let pan = null, pinch = null, zoomFrame = 0, pendingZoom = 1, zoomFocus = null;
     state.cancelHandGesture = () => {
       if (zoomFrame) cancelAnimationFrame(zoomFrame);
@@ -1365,6 +1365,7 @@
       const captured = [...pointers.keys()];
       pointers.clear();
       pan = pinch = null;
+      finishPan();
       for (const pointerId of captured) {
         try { viewport.releasePointerCapture?.(pointerId); } catch {}
       }
@@ -1396,6 +1397,10 @@
         zoomFocus = { x: (values[0].x + values[1].x) / 2, y: (values[0].y + values[1].y) / 2 };
         if (!zoomFrame) zoomFrame = requestAnimationFrame(() => { zoomFrame = 0; setZoom(pendingZoom, true, zoomFocus); });
       } else if (pointers.size === 1 && pan) {
+        if (!state.isPanning && Math.hypot(event.clientX - pan.x, event.clientY - pan.y) > 4) {
+          state.isPanning = true;
+          cancelPdfRender();
+        }
         viewport.scrollLeft = pan.left - (event.clientX - pan.x);
         viewport.scrollTop = pan.top - (event.clientY - pan.y);
       }
@@ -1407,6 +1412,7 @@
         setZoom(pendingZoom, true, zoomFocus);
       }
       pointers.delete(event.pointerId);
+      if (!pointers.size) finishPan();
       if (pointers.size < 2) pinch = null;
       const remaining = [...pointers.values()][0];
       pan = remaining ? { x: remaining.x, y: remaining.y, left: viewport.scrollLeft, top: viewport.scrollTop } : null;
@@ -1521,13 +1527,15 @@
     renderTouchLock();
   }
 
+  function scheduleVisiblePages() {
+    if (state.renderScanFrame) return;
+    state.renderScanFrame = requestAnimationFrame(() => { state.renderScanFrame = 0; renderVisiblePages(); });
+  }
+
   function bindEvents() {
     bindTouchLock();
     bindHandGestures();
-    el("teacherReaderViewport")?.addEventListener("scroll", () => {
-      if (state.renderScanFrame) return;
-      state.renderScanFrame = requestAnimationFrame(() => { state.renderScanFrame = 0; renderVisiblePages(); });
-    }, { passive: true });
+    el("teacherReaderViewport")?.addEventListener("scroll", scheduleVisiblePages, { passive: true });
     el("teacherReaderGroup")?.addEventListener("change", () => {
       clearPointSelection();
       if (selectedGroup()?.oneOffDate) el("teacherReaderDate").value = selectedGroup().oneOffDate;
