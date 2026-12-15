@@ -18,7 +18,7 @@ const document = dom.window.document;
  "teacherReaderScreenPageNumber", "teacherReaderScreenPageTotal", "teacherReaderScreenGoPage"]
   .forEach(id => assert.ok(document.getElementById(id), `missing #${id}`));
 assert.match(readerSource, /function goToPage[\s\S]*scrollTo\([\s\S]*behavior/, "go-to-page must scroll without changing viewer mode");
-assert.match(readerSource, /entry\.isIntersecting[\s\S]*queuePdfPage\(info/, "every intersecting page must render immediately");
+assert.match(readerSource, /IntersectionObserver\([\s\S]*scheduleVisiblePages\(\)/, "intersection and scrolling share one visible-page scan");
 assert.match(css, /scroll-snap-type:\s*none/, "continuous reader must not snap page by page");
 assert.match(css, /\.teacher-reader-students[\s\S]*overflow-y:\s*auto[\s\S]*touch-action:\s*pan-y/, "large student rails must scroll by touch");
 assert.match(css, /\.teacher-reader-student-add/, "add-points target must remain visible");
