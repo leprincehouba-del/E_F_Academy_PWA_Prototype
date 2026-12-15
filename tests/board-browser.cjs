@@ -101,7 +101,9 @@ async function testRealPdf(browser, url) {
     const original = await first.elementHandle();
     assert.ok(await original.evaluate(canvas => {
       const ctx = canvas.getContext("2d");
-      return ctx.getImageData(3, 3, 1, 1).data[0] > 100 &&
+      const dark = ctx.getImageData(3, 3, 1, 1).data;
+      const light = ctx.getImageData(3, Math.round(canvas.height * .03), 1, 1).data;
+      return dark[0] < 100 && dark[3] === 255 && light[0] > 200 && light[3] === 255 &&
         canvas.width * canvas.height <= 2010000;
     }), "real PDF.js renders the image page inside the panel raster budget");
     await page.locator("#teacherReaderZoomIn").click();
