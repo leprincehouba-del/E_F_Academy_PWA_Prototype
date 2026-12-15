@@ -105,5 +105,16 @@ async function harness(rpc,online=true,auth={getSession:async()=>session}) {
  assert.equal(orphan.state.retries,undefined);
  const offline=await harness(async()=>{throw Error('must not call offline')},false);
  await offline.context.sync();assert.equal(offline.state.pointEvents[0].status,'pending');
+ const burstKeys=[];
+ const burst=await harness(async(_name,args)=>{burstKeys.push(args.p_event_key);return {data:{success:true}};});
+ burst.state.pointEvents=Array.from({length:400},(_,i)=>event(`burst-${i}`));
+ let interactive=false;
+ const painting=setTimeout(()=>{interactive=burst.state.pointSyncing;},0);
+ await burst.context.sync();clearTimeout(painting);
+ assert.equal(interactive,true,'input timers must run while a burst is draining');
+ assert.equal(new Set(burstKeys).size,400,'every burst event retains its distinct idempotency key');
+ assert.equal(burstKeys.length,400,'a burst sends exactly once per event');
+ assert.ok(burst.state.pointEvents.every(e=>e.status==='synced'));
+ await burst.context.sync();assert.equal(burstKeys.length,400,'confirmed burst is not replayed');
  console.log('PASS: taps during in-flight upload drain completely; no duplicate sends; connection-loss retry; closed-session refusal; offline retention.');
 })().catch(e=>{console.error(e);process.exit(1)});

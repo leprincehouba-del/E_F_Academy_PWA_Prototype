@@ -389,7 +389,9 @@
   function updatePointSelection() {
     for (const button of document.querySelectorAll("[data-reader-select-student]")) {
       const selected = state.pointSelection?.studentId === button.closest("[data-reader-student]").dataset.readerStudent;
-      button.setAttribute("aria-pressed", String(selected));
+      if (button.getAttribute("aria-pressed") !== String(selected)) {
+        button.setAttribute("aria-pressed", String(selected));
+      }
     }
     pointStatus(true);
   }
@@ -414,10 +416,18 @@
     const right = el("teacherReaderStudentsRight");
     if (!left || !right) return;
     const list = rankStudentsByPoints(studentsForGroup());
+    // Read the session history once, rather than once for every nameplate.
+    const counts = new Map();
+    const reason = String(selectedPointReason());
+    for (const event of currentPointEvents()) {
+      if (event.status !== "synced" || String(event.reasonKey || "participation") !== reason) continue;
+      const id = String(event.studentId);
+      counts.set(id, (counts.get(id) || 0) + Number(event.points || 0));
+    }
     const button = student => {
       const blocked = student.dueSessions >= BOARD_ARREARS_LIMIT;
       return `<div class="teacher-reader-student" data-reader-student="${safe(student.id)}">
-        <span class="teacher-reader-student-count">${pointCount(student.id)}</span>
+        <span class="teacher-reader-student-count">${counts.get(String(student.id)) || 0}</span>
         <button type="button" class="teacher-reader-student-name" data-reader-select-student aria-pressed="false">${safe(student.name)}${blocked ? ' <small class="teacher-reader-student-arrears">متأخرات</small>' : ""}</button>
         <span class="teacher-reader-student-actions">
           <button type="button" class="teacher-reader-student-remove" data-reader-point="remove" disabled title="اختر اسم الطالب قبل الخصم" aria-label="خصم نقطة من الطالب ${safe(student.name)}">−</button>
@@ -474,6 +484,7 @@
       gain.gain.setValueAtTime(.12, context.currentTime);
       gain.gain.exponentialRampToValueAtTime(.001, context.currentTime + .18);
       oscillator.connect(gain).connect(context.destination);
+      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
       oscillator.start(); oscillator.stop(context.currentTime + .19);
     } catch {}
   }
@@ -648,6 +659,8 @@
         }
         persistPointEvents(); pointStatus();
         if (transportIssue) break;
+        // Even immediately resolved requests must yield to input and painting.
+        await new Promise(resolve => setTimeout(resolve, 0));
       }
     } catch {
       transportIssue = true;
