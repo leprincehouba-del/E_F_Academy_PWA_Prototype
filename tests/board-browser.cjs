@@ -280,7 +280,11 @@ async function testRealPdf(browser, url) {
     const raster = page.locator('[data-page="150"] .teacher-reader-pdf-canvas');
     await page.waitForFunction(() => {
       const canvas = document.querySelector('[data-page="150"] .teacher-reader-pdf-canvas');
-      return canvas.width >= 1.25 * canvas.clientWidth;
+      const expectedRatio = Math.min(1.25, Math.sqrt(2000000 /
+        (canvas.clientWidth * canvas.clientHeight)));
+      return canvas.closest(".teacher-reader-page-wrap").classList.contains("rendered") &&
+        canvas.width >= Math.floor(expectedRatio * canvas.clientWidth) - 1 &&
+        canvas.width * canvas.height <= 2010000;
     });
     const pdfHandle = await raster.elementHandle();
     const ink = page.locator('[data-page="150"] .teacher-reader-ink-canvas');
