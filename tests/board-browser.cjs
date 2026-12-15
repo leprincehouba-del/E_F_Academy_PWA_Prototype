@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const path = require("node:path");
 const assert = require("node:assert/strict");
+const { deflateSync } = require("node:zlib");
 const { chromium } = require("playwright");
 
 const readerMarkup = fs.readFileSync("index.html", "utf8").match(/<section id="teacherReader"[\s\S]*?<section id="settings"/)[0].replace(/<section id="settings"$/, "");
@@ -52,6 +53,80 @@ export function getDocument(){
  });
  return {promise:Promise.resolve({numPages:205,getPage:async n=>page(n),destroy(){}})};
 }`;
+
+function imageBook(pageCount) {
+  const imageWidth = 1200, imageHeight = 1600;
+  const pixels = Buffer.alloc(imageWidth * imageHeight);
+  for (let row = 0; row < imageHeight; row++) {
+    pixels.fill(row % 90 < 16 ? 35 : 248, row * imageWidth, (row + 1) * imageWidth);
+  }
+  const chunks = [Buffer.from("%PDF-1.4\n")];
+  const offsets = [0];
+  let length = chunks[0].length;
+  function object(...parts) {
+    const number = offsets.length;
+    const data = Buffer.concat([Buffer.from(`${number} 0 obj\n`),
+      ...parts.map(part => Buffer.from(part)), Buffer.from("\nendobj\n")]);
+    offsets.push(length);
+    chunks.push(data);
+    length += data.length;
+  }
+  object("<< /Type /Catalog /Pages 2 0 R >>");
+  const kids = Array.from({ length: pageCount }, (_, index) => `${index + 5} 0 R`);
+  object(`<< /Type /Pages /Count ${pageCount} /Kids [${kids.join(" ")}] >>`);
+  const compressed = deflateSync(pixels);
+  object(`<< /Type /XObject /Subtype /Image /Width ${imageWidth} /Height ${imageHeight} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${compressed.length} >>\nstream\n`,
+    compressed, "\nendstream");
+  const painting = "q 600 0 0 800 0 0 cm /Im Do Q\n";
+  object(`<< /Length ${painting.length} >>\nstream\n${painting}endstream`);
+  for (const _ of kids) object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /XObject << /Im 3 0 R >> >> /Contents 4 0 R >>");
+  chunks.push(Buffer.from(`xref\n0 ${offsets.length}\n0000000000 65535 f \n` +
+    offsets.slice(1).map(offset => `${String(offset).padStart(10, "0")} 00000 n \n`).join("") +
+    `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${length}\n%%EOF\n`));
+  return Buffer.concat(chunks);
+}
+
+async function testRealPdf(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, hasTouch: true });
+  try {
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => {
+      document.body.classList.add("screen-board-account");
+    }));
+    await page.goto(url);
+    await page.locator("#teacherReaderPdfInput").setInputFiles({
+      name: "book-205-pages.pdf", mimeType: "application/pdf", buffer: imageBook(205)
+    });
+    const first = page.locator('[data-page="1"].rendered .teacher-reader-pdf-canvas');
+    await first.waitFor({ timeout: 35000 });
+    const original = await first.elementHandle();
+    assert.ok(await original.evaluate(canvas => {
+      const ctx = canvas.getContext("2d");
+      return ctx.getImageData(3, 3, 1, 1).data[0] > 100 &&
+        canvas.width * canvas.height <= 2010000;
+    }), "real PDF.js renders the image page inside the panel raster budget");
+    await page.locator("#teacherReaderZoomIn").click();
+    await page.waitForFunction(canvas => !canvas.isConnected && canvas.width === 1 && canvas.height === 1, original);
+    await page.locator("#teacherReaderScreenPageNumber").fill("201");
+    await page.locator("#teacherReaderScreenGoPage").click();
+    const last = page.locator('[data-page="201"].rendered .teacher-reader-ink-canvas');
+    await last.waitFor({ timeout: 12000 });
+    const canvas = await last.boundingBox();
+    const viewport = await page.locator("#teacherReaderViewport").boundingBox();
+    const x = Math.round(Math.max(canvas.x, viewport.x) + 80);
+    const y = Math.round(Math.max(canvas.y, viewport.y) + 100);
+    await page.locator('[data-reader-mode="pen"]').click();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 80, y + 30, { steps: 8 });
+    await page.mouse.up();
+    assert.ok(await last.evaluate(ink => ink.width > 1 &&
+      ink.getContext("2d").getImageData(0, 0, ink.width, ink.height).data.some((v, i) => i % 4 === 3 && v)),
+    "real PDF still accepts ink after a long jump");
+    console.log("PASS: real image PDF.js document, 205 pages, bounded raster, released old canvas and ink on page 201.");
+  } finally {
+    await page.close();
+  }
+}
 
 (async () => {
   const server = http.createServer((req, res) => {
@@ -273,6 +348,7 @@ export function getDocument(){
     await page.locator('[data-page="179"].rendered').waitFor({timeout:5000});
     assert.deepEqual(errors, [], "browser run has no JavaScript errors");
     console.log("PASS: Chromium continuous 205-page PDF, transient-page retry, both page jumps, and 101-student touch list.");
+    await testRealPdf(browser, `http://127.0.0.1:${server.address().port}/`);
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));
